@@ -22,7 +22,8 @@ import { fmtDateTime } from "@/lib/format";
 import { describeError } from "@/lib/labels";
 import { add, cmp, fmt, isAmount, mulBps, sign, sub, trimZeros } from "@/lib/money";
 import { qk, useInvalidateLedger, useTrader } from "@/lib/queries";
-import { trialProfitLock, trialProfitText, withdrawActivation, withdrawalBlock, withdrawalErrorText } from "@/lib/trader";
+import { trialProfitLockedError, withdrawActivation, withdrawalBlock, withdrawalErrorText } from "@/lib/trader";
+import { profitShareView } from "@/lib/strategy";
 import { haptic } from "@/lib/telegram";
 import { usePendingAction } from "@/lib/use-pending-action";
 import { normalizeDigits } from "@/lib/digits";
@@ -163,7 +164,7 @@ function WithdrawForm({
           <p className="mt-0.5 text-body-sm font-semibold">{activation.step}</p>
         </div>
         <Button size="lg" block icon={<Icon icon={ArrowDown02Icon} size={18} />} onClick={() => onFund(activation.amount)}>
-          {tr("Deposit {n} USDT", { n: activation.amount })}
+          {tr("Invest {n} USDT", { n: activation.amount })}
         </Button>
       </div>
     );
@@ -184,16 +185,20 @@ function WithdrawForm({
   const blocked = withdrawalBlock(t);
   const available = blocked ? "0" : t.withdrawable;
   const belowMinimum = !blocked && cmp(available, p.minimum) < 0;
+  // a real account's pending profit share comes out first (contract 2026-11-11) and `withdrawable` doesn't leave it out yet, so the
+  // most that can leave is what's left after it; the server settles it and checks again on POST
+  const share = profitShareView(t)?.due ?? null;
+  const room = share && !blocked ? (cmp(available, share) > 0 ? sub(available, share) : "0") : available;
   // recent deposits' principal: a separate limit from the Trial grant, already left out of `withdrawable` by the server
   const locked = t.depositLocks?.items.length ? t.depositLocks : null;
   const addressOk = isEvmAddress(address);
   const addressError = !address ? tr("Enter your wallet address") : !addressOk ? tr("Invalid BEP20 address") : null;
   const addressInvalid = touched && !!address && !!addressError;
-  const amountError = amountProblem(amount, available, p);
+  const amountError = amountProblem(amount, room, p);
   // asking for more than is withdrawable is worth saying right away; the rest waits for "Review"
-  const showAmountError = !!amount && (tried || amountError === overLimit(available, p));
+  const showAmountError = !!amount && (tried || amountError === overLimit(room, p));
   // the most you can type: all of it if the fee comes out of the amount, else what's left after the fee
-  const max = p.feeIncluded ? trimZeros(available) : cmp(available, p.fee) > 0 ? trimZeros(sub(available, p.fee)) : "0";
+  const max = p.feeIncluded ? trimZeros(room) : cmp(room, p.fee) > 0 ? trimZeros(sub(room, p.fee)) : "0";
 
   async function paste() {
     try {
@@ -349,6 +354,13 @@ function WithdrawForm({
         </span>
       </div>
 
+      {share && !blocked && (
+        <p className="flex items-start gap-1.5 px-1 text-caption text-muted-foreground">
+          <Icon icon={Alert02Icon} size={14} className="mt-px shrink-0 text-info" />
+          {tr("Your pending profit share ({amount} USDT) is deducted before the withdrawal.", { amount: fmt(share) })}
+        </p>
+      )}
+
       {sign(t.trialPrincipalRemaining) > 0 && (
         <p className="flex items-start gap-1.5 px-1 text-caption text-muted-foreground">
           <Icon icon={GiftIcon} size={14} className="mt-px shrink-0 text-warning" />
@@ -386,8 +398,11 @@ function WithdrawReview({
   onFund: (amount?: string) => void;
 }) {
   const policy = usePolicy();
+  const trader = useTrader();
   const invalidate = useInvalidateLedger();
   const { run, settle } = usePendingAction<Body>("withdraw");
+  // said again before the code is sent: it's taken even if this withdrawal later expires (contract 2026-11-11)
+  const share = trader.data ? (profitShareView(trader.data)?.due ?? null) : null;
   const [busy, setBusy] = useState(false);
 
   if (policy.isPending) return <Skeleton className="h-80 rounded-lg" />;
@@ -411,12 +426,14 @@ function WithdrawReview({
         settle();
         toast.error(tr("Couldn't withdraw right now"), { description: withdrawalErrorText(e.message) });
       } else if (apiErrorCode(e) === "TRIAL_PROFIT_LOCKED") {
-        // a definite no: no request, reserve or code was made, so no code screen; the form shows the lock from the reread numbers
+        // a definite no: no request, reserve or code was made, so no code screen; the form shows the lock from the reread numbers.
+        // Decided from details, never the message: in the 7-day hold, when it unlocks (a deposit wouldn't help); before it, what to deposit.
         settle();
-        const lock = trialProfitLock(((e as ApiError).details as { details?: Parameters<typeof trialProfitLock>[0] } | null)?.details);
-        toast(tr("Your trial profit is waiting"), {
-          description: trialProfitText(lock) ?? serverText((e as ApiError).message),
-          action: lock ? { label: tr("Fund XENO"), onClick: () => onFund(lock.amount) } : undefined,
+        const lock = trialProfitLockedError(((e as ApiError).details as { details?: Parameters<typeof trialProfitLockedError>[0] } | null)?.details);
+        const fund = lock.fund;
+        toast(lock.title, {
+          description: lock.text ?? serverText((e as ApiError).message),
+          action: fund ? { label: tr("Fund XENO"), onClick: () => onFund(fund) } : undefined,
         });
         onEdit();
       } else if (apiErrorCode(e) === "WITHDRAWAL_PRINCIPAL_LOCKED") {
@@ -454,6 +471,11 @@ function WithdrawReview({
         <Row label={tr("Fee")}>
           {fmt(p.fee)} {p.asset}
         </Row>
+        {share && (
+          <Row label={tr("Profit share, settled first")}>
+            {fmt(share)} {p.asset}
+          </Row>
+        )}
         <Row label={tr("Network")}>
           <span className="inline-flex items-center gap-1.5">
             {BSC.icon && <Image src={BSC.icon} alt="" width={16} height={16} className="size-4 rounded-full" />}
@@ -471,6 +493,12 @@ function WithdrawReview({
           <Icon icon={Alert02Icon} size={14} className="shrink-0" /> {tr("Irreversible. Double-check the address.")}
         </p>
       </div>
+
+      {share && (
+        <Notice tone="info">
+          {tr("Before the withdrawal, your pending profit share ({amount} USDT) is deducted. It stays deducted even if the withdrawal expires or is cancelled.", { amount: fmt(share) })}
+        </Notice>
+      )}
 
       <p className="text-center text-caption text-muted-foreground">
         {tr("The full amount is held from your account as soon as the code is sent, and returns if the code expires or the transfer is cancelled.")}

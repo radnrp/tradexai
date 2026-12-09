@@ -1,6 +1,7 @@
 // Session + transport: Telegram initData login, single-flight refresh, one retry on 401.
 import { campaignCode, isUuid4, quietly, uuid4 } from "@/lib/analytics";
 import { API_BASE } from "@/lib/env";
+import { createLocaleSync } from "@/lib/locale-sync";
 import { tg, type TgWebApp, waitForTelegram } from "@/lib/telegram";
 import type { Session, User } from "./types";
 
@@ -32,7 +33,7 @@ function serverMessage(d: unknown): string | null {
 }
 
 /** `signal`: React Query's, so a screen that's left (a tab switched away from) stops waiting for its answer. */
-type Opts = { method?: "GET" | "POST" | "PATCH"; body?: unknown; key?: string; signal?: AbortSignal };
+type Opts = { method?: "GET" | "POST" | "PUT" | "PATCH"; body?: unknown; key?: string; signal?: AbortSignal };
 
 async function send(path: string, o: Opts, token: string | null): Promise<Response> {
   const headers: Record<string, string> = {};
@@ -166,10 +167,22 @@ async function doBoot(): Promise<User> {
   }
 
   await Promise.race([v.sent, new Promise((r) => setTimeout(r, VISIT_WAIT_MS))]);
-  // the server ties the visit to this account only if the signed start param agrees with it
-  const s = await parse<Session>(await send("/auth/telegram", { method: "POST", body: { initData, visitId: v.id } }, null));
+  // the server ties the visit to this account only if the signed start param agrees with it. The language goes along when it's
+  // known by now (not while a campaign open still asks for it): left out, the server keeps what it has.
+  const body = { initData, visitId: v.id, locale: localeSync.wanted() ?? undefined };
+  const s = await parse<Session>(await send("/auth/telegram", { method: "POST", body }, null));
   store(s);
+  landing = s.landing === "pro" ? "pro" : null;
   return s.user;
+}
+
+// TradeXai PRO (guide §6): the sign-in says the link that opened the app leads to PRO. Read once by ProLink after sign-in.
+let landing: "pro" | null = null;
+/** The sign-in's landing, handed out once (a later read gets null, so a page change never sends the user back). */
+export function takeLanding(): "pro" | null {
+  const l = landing;
+  landing = null;
+  return l;
 }
 
 /** Shared boot promise so re-renders/effects never send initData twice. */
@@ -191,3 +204,24 @@ export async function api<T>(path: string, o: Opts = {}): Promise<T> {
 }
 
 export const telegramUser = () => tg()?.initDataUnsafe.user;
+
+/** The app's language as the bot should use it; a passing failure (network, 5xx, 429) is sent again a little later. */
+export const localeSync = createLocaleSync({ retryable: (e) => e instanceof ApiError && (e.uncertain || e.status === 429) });
+
+/**
+ * A request to this app's own server (not the API) carrying the session's access token, so the server can check it with the API;
+ * a 401 refreshes once like api(). The token goes only to the same origin.
+ */
+export async function ownServer(path: string, init: { method: "POST"; body: Blob | string; headers?: Record<string, string> }): Promise<Response> {
+  const go = () =>
+    fetch(path, { method: init.method, body: init.body, cache: "no-store", headers: { ...init.headers, ...(access ? { Authorization: `Bearer ${access}` } : {}) } });
+  let res: Response;
+  try {
+    res = await go();
+    if (res.status === 401 && (await refresh())) res = await go();
+  } catch {
+    throw new ApiError(0, null);
+  }
+  if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
+  return res;
+}

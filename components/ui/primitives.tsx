@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "motion/react";
+import type { IconSvgElement } from "@hugeicons/react";
 import { Alert02Icon, AlertCircleIcon, ArrowLeft01Icon, ArrowRight01Icon, InformationCircleIcon, Refresh01Icon } from "@hugeicons/core-free-icons";
 import { ApiError } from "@/lib/api/session";
 import { dirSign, t } from "@/lib/i18n";
@@ -220,6 +221,37 @@ export function ListSkeleton({ rows = 3 }: { rows?: number }) {
           <Skeleton className="h-3.5 w-16" />
         </div>
       ))}
+    </div>
+  );
+}
+
+/**
+ * One figure as a small tile: an icon and a short label over the value, with an optional line under it. Laid out two to a row
+ * inside a card (`<dl className="grid grid-cols-2 gap-2">`), so figures sit apart instead of running together in a sentence.
+ */
+export function Fact({
+  icon,
+  label,
+  children,
+  note,
+  iconClassName = "",
+}: {
+  icon: IconSvgElement;
+  label: string;
+  children: React.ReactNode;
+  note?: React.ReactNode;
+  iconClassName?: string;
+}) {
+  return (
+    <div className="min-w-0 rounded-md bg-surface-raised/60 px-3 py-2.5">
+      <dt className="flex items-center gap-1.5 text-caption text-muted-foreground">
+        <Icon icon={icon} size={14} className={`shrink-0 ${iconClassName}`} />
+        <span className="truncate">{label}</span>
+      </dt>
+      <dd className="mt-1 break-words text-body-sm font-semibold tabular-nums">
+        <bdi>{children}</bdi>
+      </dd>
+      {note && <dd className="mt-0.5 text-caption tabular-nums">{note}</dd>}
     </div>
   );
 }

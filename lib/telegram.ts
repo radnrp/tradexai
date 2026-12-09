@@ -8,6 +8,8 @@ export interface TgUser {
   photo_url?: string;
   /** The language of the Telegram app, e.g. "fa" or "en"; absent on some clients. */
   language_code?: string;
+  /** Only Premium users may put a link on a story. */
+  is_premium?: boolean;
 }
 
 export interface TgWebApp {
@@ -26,6 +28,10 @@ export interface TgWebApp {
   disableVerticalSwipes?(): void;
   openLink(url: string): void;
   openTelegramLink(url: string): void;
+  /** Bot API 7.8, Telegram on phones only. `media_url` must be a public HTTPS image. */
+  shareToStory?(mediaUrl: string, params?: { text?: string; widget_link?: { url: string; name?: string } }): void;
+  /** Bot API 8.0: Telegram's own "save file" prompt; `accepted` is false when the user declines. */
+  downloadFile?(params: { url: string; file_name: string }, callback?: (accepted: boolean) => void): void;
   BackButton: { show(): void; hide(): void; onClick(cb: () => void): void; offClick(cb: () => void): void };
   HapticFeedback?: {
     impactOccurred(s: "light" | "medium" | "heavy" | "rigid" | "soft"): void;
@@ -49,7 +55,7 @@ export async function waitForTelegram(timeoutMs = 4000): Promise<TgWebApp | unde
   return tg();
 }
 
-const at = (v: string) => tg()?.isVersionAtLeast?.(v) ?? false;
+export const at = (v: string) => tg()?.isVersionAtLeast?.(v) ?? false;
 
 export const haptic = {
   tap: () => at("6.1") && tg()?.HapticFeedback?.impactOccurred("light"),
@@ -78,3 +84,11 @@ export function openExternal(url: string) {
   else if (app && at("6.1")) app.openLink(url);
   else window.open(url, "_blank", "noopener");
 }
+
+/** Stories can only be posted from Telegram's phone apps (Bot API 7.8). */
+export const canShareToStory = () => {
+  const app = tg();
+  return !!app?.shareToStory && at("7.8") && ["android", "android_x", "ios"].includes(app.platform);
+};
+/** Telegram's own save prompt (Bot API 8.0); a browser download link doesn't work inside its WebView. */
+export const canDownloadFile = () => !!tg()?.downloadFile && at("8.0");

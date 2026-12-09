@@ -10,6 +10,8 @@ export interface User {
   name: string;
   referral_code: string;
   status: string;
+  /** The language the bot writes to this user in (sign-in and /auth/me); null until the app has sent one. */
+  locale?: "en" | "fa" | null;
 }
 
 export interface Session {
@@ -17,6 +19,13 @@ export interface Session {
   refreshToken: string;
   expiresIn: number;
   user: User;
+  /** POST /auth/telegram only (TradeXai PRO): "pro" when the link that opened the app leads to PRO; absent on a refresh. */
+  landing?: "pro" | null;
+}
+
+/** The first campaign's deposit tutorial for a new account; null once shown, after a deposit, or when there's none. */
+export interface CampaignTutorial {
+  tutorial: { campaignCode: string; videoUrl: string } | null;
 }
 
 export interface PageResult<T> {
@@ -51,8 +60,11 @@ export interface Wallet {
 /** Why new entries are paused. Exits and funding keep running either way. */
 /** trial_limit: the 50 trial entries are used; real_funding_required: credited deposits are still under the 50 USDT that starts real trading. */
 export type PauseReason = "risk_drawdown" | "minimum_capital" | "trial_limit" | "real_funding_required" | (string & {});
-/** trial_profit_locked: what's withdrawable is under the minimum while trial profit waits for real deposits. */
-export type WithdrawalBlockedReason = "migration_pending" | "funding_pending" | "valuation_unavailable" | "trial_profit_locked" | (string & {});
+/**
+ * trial_profit_locked: what's withdrawable is under the minimum while trial profit waits for real deposits; trial_profit_hold: the
+ * same while it waits out its 7 days after them (contract 2026-11-12).
+ */
+export type WithdrawalBlockedReason = "migration_pending" | "funding_pending" | "valuation_unavailable" | "trial_profit_locked" | "trial_profit_hold" | (string & {});
 export type OnboardingStepKey = "account_created" | "tutorial_watched" | "fund_account" | "trader_ready" | (string & {});
 
 /** GET /trader: the one permanent XENO account, the source for Home. Amounts are exact decimals; null means unknown, never zero. */
@@ -92,6 +104,8 @@ export interface Trader {
   /** What the fee is a share of: the trade's margin (old) or its executed position size (policy v2). */
   feeBasis?: FeeBasis | (string & {});
   feePolicy?: FeePolicy;
+  /** Platform v3 profit share (contract 2026-11-11); absent on older responses. */
+  profitShare?: ProfitShare | null;
   /** Only while a deposit's principal is locked; absent means none. */
   depositLocks?: DepositLocks;
   publicActivity: boolean;
@@ -106,7 +120,64 @@ export interface Trader {
   depositUi?: DepositUi | null;
   /** The trial-profit withdrawal condition (contract 2026-10-30); absent on older responses. */
   trialProfitProtection?: TrialProfitProtection | null;
+  /** The user's own pause of new entries (contract 2026-11-12); absent on older responses. */
+  agentControl?: AgentControl | null;
+  /** TradeXai PRO (guide 2026-12-08); absent on older responses, which means off. */
+  pro?: ProInfo | null;
   asOf: string;
+}
+
+/**
+ * GET /trader/agent-control, POST /trader/pause and /trader/resume, and Home's `agentControl` (contract 2026-11-12). The user's
+ * pause stops new entries only: open trades keep their stop, trailing stop, time limit and funding. It and a system pause are
+ * independent: resuming never lifts a system pause, and a system pause ending never lifts the user's. Money is untouched.
+ */
+export interface AgentControl {
+  userPaused: boolean;
+  userPausedAt: string | null;
+  /** The account's status isn't active (status / pauseReason say why); the user can still pause on top of it. */
+  systemPaused: boolean;
+  /** trial_limit | real_funding_required | minimum_capital | risk_drawdown | migration, or the agent's status; null when not paused. */
+  systemPauseReason: string | null;
+  /** New entries can happen now: neither the user nor the system has paused them. */
+  entriesActive: boolean;
+  /** Which button to show; both false while the account is being prepared. */
+  canPause: boolean;
+  canResume: boolean;
+  /** Always true: open trades are always managed. */
+  openPositionsManaged: boolean;
+  /** Who paused: "pro" when buying PRO did (resume is refused while PRO runs), "user", or null. Absent on older responses. */
+  pausedBy?: "pro" | "user" | null;
+}
+
+export type RiskTierName = "low" | "normal" | "high" | "aggressive";
+
+/** GET /trader `pro` (TradeXai PRO, guide 2026-12-08). Which view to show comes from `view` alone. */
+export interface ProInfo {
+  /** PRO is on at the server. False: nothing of PRO shows and /aster/* is never called. */
+  enabled: boolean;
+  /** A subscription is running. */
+  active: boolean;
+  expiresAt: string | null;
+  riskTier: RiskTierName | (string & {});
+  connection: "none" | "pending" | "approving" | "connected" | "paused" | "revoked" | "error" | (string & {});
+  /** "pro": the Agent tab is the PRO page and a PRO badge sits by the name; "normal": the in-app agent. */
+  view: "pro" | "normal";
+}
+
+/** GET /aster/risk-tiers. Percentages and backtest figures are strings ("0.20", "-9"). */
+export interface RiskTiers {
+  default: RiskTierName;
+  exposureMultiple: number;
+  maxPositionsPerSymbol: number;
+  positionCountCap: number | null;
+  backtestNote: string;
+  items: {
+    name: RiskTierName;
+    riskPerTradePercent: string;
+    portfolioRiskPercent: string;
+    backtest: { months: number; returnPct: string; maxDrawdownPct: string; worstMonthPct: string };
+  }[];
 }
 
 /**
@@ -124,9 +195,20 @@ export interface TrialProfitProtection {
   /** Credited real deposits only: not invoices, manual credits, the gift or referral income. */
   confirmedDeposits: Dec;
   depositRemaining: Dec;
+  /**
+   * Deposits have reached the minimum (contract 2026-11-12: true through the 7-day hold too). It says nothing about the profit
+   * being free: that's `withdrawalConditionMet`.
+   */
   fundingConditionMet: boolean;
-  /** Settled trial profit this condition holds back; "0" once it's met. */
+  /** Deposits reached the minimum and the profit is in its hold, until `unlockAt` (contract 2026-11-12); absent on older responses. */
+  holding?: boolean;
+  /** When the hold ends (ISO, UTC); only while `holding`. */
+  unlockAt?: string | null;
+  /** The hold's length in days (7). */
+  holdDays?: number;
+  /** Settled trial profit this condition holds back; losses during the hold take from it; "0" once released. */
   lockedProfit: Dec;
+  /** The trial profit is free: the one field that says so. */
   withdrawalConditionMet: boolean;
   trialPrincipalWithdrawable: false;
   appliesTo: string;
@@ -151,6 +233,8 @@ export interface TraderPnl {
   accountUnrealizedNetEstimate?: Dec | null;
   /** Estimated cover for open trades, shared out of one remaining Trial grant; final only once a trade settles. */
   trialLossCoveredEstimate?: Dec | null;
+  /** TradeXai PRO: the split of realizedNet once the user has Aster trades. Open P&L stays in-app only. */
+  venues?: { app: { realizedNet: Dec }; aster: { realizedNet: Dec; closedTrades: number } } | null;
 }
 
 export type TrialStatus = "ready" | "active" | "draining" | "completed" | "converted";
@@ -192,6 +276,64 @@ export interface FeePolicy {
   rateBps: number;
   /** A Trial account's new entries pay no fee; funding still applies. */
   trialExempt: boolean;
+  /**
+   * Platform v3 (contract 2026-11-11): a funded account pays no per-trade fee (rateBps 0, trialExempt true) and a monthly share of
+   * realized profit instead. Absent otherwise.
+   */
+  profitShare?: true;
+}
+
+/**
+ * GET /trader `tradePolicy.strategy` (contract 2026-11-11): the engine this account's new entries use. Funded accounts run XENO v2
+ * (hourly, trailing stop, no fixed target); the trial stays on XENO (1m, fixed TP/SL).
+ */
+export interface TradeStrategy {
+  key: "xeno-squeeze-1h-v1" | "xeno-breakout-v1" | (string & {});
+  interval: "1h" | "1m" | (string & {});
+  exitMode: "trailing" | "fixed_target" | (string & {});
+  maxOpenPositions: number;
+  riskPerTradeBps: number;
+  /** v2 only: 72. */
+  maxHoldingHours: number | null;
+  trailAtrMultiple: number | null;
+  fixedTakeProfit: boolean;
+  /** v2 only: when the next hourly candle closes; an entry can come a few minutes after it. */
+  nextScanAt: string | null;
+}
+
+/**
+ * GET /trader `profitShare` (contract 2026-11-11): the platform's share of realized net profit above the high-water mark, settled
+ * monthly (UTC) and before every withdrawal. All zero for a trial account; show only when active and real funding is ready.
+ */
+export interface ProfitShare {
+  active: boolean;
+  /** 2500 = 25%. */
+  rateBps: number;
+  basis: "realized_net_above_high_water_mark" | (string & {});
+  settlement: "monthly_utc_and_before_withdrawal" | (string & {});
+  /** What would be taken if it settled now. */
+  accruedShare: Dec;
+  /** Realized profit above the mark: what the share is taken from. */
+  profitAboveMark: Dec;
+  /** Realized loss to earn back before any share is taken again. */
+  lossToRecover: Dec;
+  /** A share that couldn't be taken for lack of cash; it comes out of later profit. */
+  outstandingDebt: Dec;
+  nextSettlementAt: string | null;
+  activatedAt: string | null;
+}
+
+/** GET /positions `exitPolicy` (contract 2026-11-11); always present on new responses. */
+export interface ExitPolicy {
+  mode: "trailing" | "fixed_target" | (string & {});
+  /** The stop now; for a trailing stop it only ever moves in the trade's favour. */
+  currentStop: Dec | null;
+  /** false: take_profit is only filled for compatibility and never executes, so it isn't shown. */
+  takeProfitApplies: boolean;
+  /** Trailing only: the trade closes on its own by then (72 h after opening). */
+  maxHoldUntil: string | null;
+  stopUpdates: number;
+  lastStopUpdateAt: string | null;
 }
 
 /**
@@ -287,6 +429,8 @@ export interface Balances {
   trialPrincipalWithdrawable: false;
   /** False while trial profit waits for real deposits (trialProfitProtection). */
   trialProfitsWithdrawable: boolean;
+  /** TradeXai PRO: the user's own Aster account, null until its first sync. Never added to the app's balance or withdrawn from it. */
+  aster?: { equity: Dec; available: Dec; syncedAt: string } | null;
 }
 
 /** What the agent's capital is made of right now (not whether the user ever deposited). */
@@ -324,6 +468,9 @@ export interface Performance {
   recentNetPnl: Dec;
   recentClosedTrades: number;
   recentRange: "7d";
+  /** TradeXai PRO: present once the user has Aster trades; the figures above then include them and the ROI is an estimate. */
+  venues?: { app: { netPnl: Dec; closedTrades: number }; aster: { netPnl: Dec; closedTrades: number } } | null;
+  asterCapitalEstimate?: Dec;
 }
 
 export type CtaCode =
@@ -625,6 +772,8 @@ export interface TradePolicy {
   executionCostBpsPerSide?: number | null;
   orderBookMaxAgeMs?: number | null;
   fundingIncluded?: boolean;
+  /** GET /trader only (contract 2026-11-11): the engine this account's new entries use. */
+  strategy?: TradeStrategy | null;
   [k: string]: unknown;
 }
 
@@ -731,6 +880,8 @@ export interface AgentInstance {
 
 export interface Position {
   id: string;
+  /** TradeXai PRO: "aster" for a trade on the user's own Aster account (no agent, margin, leverage or target); absent means in-app. */
+  venue?: "app" | "aster";
   instance_id: string;
   agent_name: string;
   symbol: SymbolCode;
@@ -754,6 +905,11 @@ export interface Position {
   opened_at: string;
   closed_at: string | null;
   close_reason: string | null;
+  /** Contract 2026-11-11: null on trades from before 2026-11-11 (those read as fixed_target). */
+  strategyKey?: string | null;
+  exitPolicy?: ExitPolicy | null;
+  /** Closed only: the reason to label (trailing_stop_profit, trailing_stop, max_hold_72h, or the close_reason). */
+  closeReasonDisplay?: string | null;
   execution_origin: string;
   valuationStatus: "fresh" | "stale" | "unavailable" | "realized";
   markPrice: Dec | null;
@@ -966,6 +1122,8 @@ export interface Statement {
     breakeven: number;
     fees_on_closed_trades: Dec;
   };
+  /** TradeXai PRO: once the user has Aster trades, realized and the daily rows include them; this is only the split. */
+  venues?: { app: { closedTrades: number; realizedNet: Dec }; aster: { closedTrades: number; realizedNet: Dec } } | null;
   observedWinrate: number | string | null;
   financial: FinancialPeriod;
   daily: Row[];
@@ -1144,4 +1302,109 @@ export interface Withdrawal {
   confirmed_at: string | null;
   created_at: string;
   deliveryStatus?: "sent" | "failed" | "unchanged";
+}
+
+// ---- Aster mode (guide 2026-11-19, API c69286c): XENO trading on the user's own Aster futures account. Every /aster route is
+// 404 while the mode is off.
+
+export type AsterConnectionStatus = "none" | "pending" | "approving" | "connected" | "error" | "revoked";
+/** deposit_required: only while approving; Aster confirms a new account's key after its first deposit. */
+export type AsterWarning = "low_balance" | "hedge_mode" | "agent_expiring" | "subscription_expiring" | "deposit_required";
+
+/** GET /aster/status, and the answer to connect/complete. Polled by the app; runs on a read snapshot on the server. */
+export interface AsterStatus {
+  enabled: boolean;
+  /** TradeXai PRO's risk tier for new entries; absent on older responses. */
+  riskTier?: RiskTierName | (string & {});
+  /** null: no active subscription. New entries stop; open positions are still managed until they close. */
+  subscription: { active: true; expiresAt: string } | null;
+  /** null: never started. */
+  connection: {
+    status: AsterConnectionStatus | (string & {});
+    /** The connected wallet, or while pending the one being prepared. */
+    wallet: string | null;
+    /** The trading key's validity (a year); agent_expiring 14 days before. */
+    agentExpiresAt: string | null;
+    /** "0" while there is no TradeXai trade fee. */
+    feeRate: Dec | null;
+    paused: boolean;
+    /** Aster's own text when it turned the connection down or dropped it. */
+    lastError: string | null;
+  } | null;
+  /** The Aster account, synced about once a minute; null until first read. */
+  account: { equity: Dec; available: Dec; syncedAt: string } | null;
+  warnings: (AsterWarning | (string & {}))[];
+}
+
+export interface AsterPlan {
+  id: string;
+  months: number;
+  price: Dec;
+}
+
+export interface AsterSubscription {
+  id: string;
+  planId: string;
+  months: number;
+  price: Dec;
+  startsAt: string;
+  expiresAt: string;
+}
+
+/** EIP-712 typed data for the wallet to sign exactly as received (POST /aster/connect/prepare). */
+export interface AsterTypedData {
+  domain: { name: string; version: string; chainId: number; verifyingContract: string };
+  types: Record<string, { name: string; type: string }[]>;
+  primaryType: string;
+  message: Record<string, string | number | boolean>;
+}
+
+export type AsterPositionStatus = "opening" | "open" | "closing" | "closed";
+export type AsterCloseReason = "stop_loss" | "time_exit" | "external_close" | "stop_failed_exit" | "entry_failed";
+
+export interface AsterPosition {
+  id: string;
+  /** e.g. "NEARUSDT". */
+  symbol: string;
+  side: "long" | "short" | (string & {});
+  quantity: Dec | null;
+  entryPrice: Dec | null;
+  stopPrice: Dec | null;
+  status: AsterPositionStatus | (string & {});
+  closeReason: AsterCloseReason | (string & {}) | null;
+  /** Read from Aster; commission and funding are usually negative. Net = all three added. */
+  realizedPnl: Dec | null;
+  commission: Dec | null;
+  funding: Dec | null;
+  openedAt: string | null;
+  closedAt: string | null;
+}
+
+export interface AsterActivityItem {
+  /** order: a real order (code entry, stop or exit). skipped: a signal not run for this user (code says why). */
+  type: "order" | "skipped" | (string & {});
+  code: string;
+  /** The exchange's order status (e.g. FILLED); null for a skipped signal. */
+  status: string | null;
+  symbol: string | null;
+  at: string | null;
+}
+
+/** No total: a page shorter than the limit is the last. */
+export interface AsterPage<T> {
+  page: number;
+  items: T[];
+}
+
+export type AsterRange = "7d" | "30d" | "all";
+
+export interface AsterPerformance {
+  range: AsterRange;
+  closed: number;
+  wins: number;
+  realizedPnl: Dec;
+  commission: Dec;
+  funding: Dec;
+  /** realizedPnl + commission + funding. */
+  net: Dec;
 }

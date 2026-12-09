@@ -4,7 +4,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { Refresh01Icon, SentIcon, WifiOff01Icon } from "@hugeicons/core-free-icons";
-import { boot, clearSession, NotInTelegramError, onSessionExpired } from "@/lib/api/session";
+import { API } from "@/lib/api/client";
+import { boot, clearSession, localeSync, NotInTelegramError, onSessionExpired } from "@/lib/api/session";
 import type { User } from "@/lib/api/types";
 import { BOT_USERNAME, MINI_APP_SHORT_NAME } from "@/lib/env";
 import { t } from "@/lib/i18n";
@@ -21,6 +22,8 @@ import { LiveTicker } from "./live-ticker";
 import { Logo } from "./logo";
 import { FeedbackPrompt } from "@/components/feedback/feedback-prompt";
 import { NotificationLink } from "./notification-link";
+import { DocLink } from "./doc-link";
+import { ProLink } from "./pro-link";
 import { BottomNav, TAB_ROOTS } from "./bottom-nav";
 
 type State =
@@ -45,7 +48,11 @@ export function BootGate({ children }: { children: React.ReactNode }) {
 
   const run = useCallback(() => {
     boot()
-      .then((user) => setState({ kind: "ready", user }))
+      .then((user) => {
+        // from here a language the server doesn't have yet (a restored session, a pick after sign-in) is sent once
+        localeSync.start(user.locale, API.setLocale);
+        setState({ kind: "ready", user });
+      })
       .catch((error) => setState(error instanceof NotInTelegramError ? { kind: "outside" } : { kind: "error", error }));
   }, []);
   const retry = useCallback(() => {
@@ -58,6 +65,7 @@ export function BootGate({ children }: { children: React.ReactNode }) {
     run();
     return onSessionExpired(() => {
       clearSession();
+      localeSync.stop();
       // the profit-event cursor belongs to this session only
       resetProfitEvents();
       qc.clear();
@@ -80,6 +88,8 @@ export function BootGate({ children }: { children: React.ReactNode }) {
                 <WithdrawProvider>
                   <TelegramBackButton />
                   <NotificationLink />
+                  <DocLink />
+                  <ProLink />
                   <FeedbackPrompt userId={state.user.id} />
                   <OfflineBanner />
                   <LiveTicker />

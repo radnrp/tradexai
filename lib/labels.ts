@@ -96,6 +96,10 @@ const JOURNAL: Record<string, Key> = {
 const CLOSE_REASON: Record<string, Key> = {
   stop_loss: "Stop loss",
   take_profit: "Take profit",
+  // XENO v2 (closeReasonDisplay, contract 2026-11-11)
+  trailing_stop_profit: "Trailing stop (in profit)",
+  trailing_stop: "Trailing stop",
+  max_hold_72h: "72-hour limit",
   // older trades only: the time exit is gone, trades now close on TP/SL, liquidation or protection
   time_exit: "Time exit",
   user_stop: "Agent stopped",
@@ -119,6 +123,8 @@ const ENTRY_REJECTION: Record<string, Key> = {
   order_precision_or_minimum: "Size doesn't fit the market's minimum or step",
   liquidation_buffer: "Too little room before liquidation",
   insufficient_cash: "Not enough cash for margin and both fees",
+  // XENO v2's platform kill switch: calm, not a fault (contract 2026-11-11)
+  strategy_halted: "New entries are paused by platform risk control",
 };
 
 export const instanceStatus = (s: string) => (INSTANCE[s] ? shown(INSTANCE[s]) : raw(s));
@@ -161,6 +167,9 @@ export function describeError(e: unknown): { title: string; detail?: string } {
             ? `No response from ${API_BASE}. Is the backend running, reachable from this device, and allowing this origin in CORS?`
             : t("Check your connection."),
       };
+    // TradeXai PRO (guide §2): the in-app agent can't be resumed while PRO runs
+    case e.status === 400 && (e.details as { code?: unknown } | null)?.code === "PRO_ACTIVE":
+      return { title: t("PRO is active"), detail: t("The in-app agent stays paused while PRO runs.") };
     case e.status === 400:
       return { title: t("Check the details"), detail: serverText(e.message) };
     case e.status === 401:

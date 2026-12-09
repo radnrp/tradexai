@@ -1,22 +1,36 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowDown01Icon, ChartCandlestickIcon, Timer02Icon } from "@hugeicons/core-free-icons";
-import { rrText } from "@/lib/agent-info";
-import { API } from "@/lib/api/client";
-import type { ExecutionEvent, Position } from "@/lib/api/types";
-import { fmtDateTime, fmtTime, pick } from "@/lib/format";
+import {
+  Activity01Icon,
+  Alert02Icon,
+  ArrowDown01Icon,
+  Calendar03Icon,
+  ChartBarLineIcon,
+  ChartCandlestickIcon,
+  Clock01Icon,
+  Coins01Icon,
+  Exchange01Icon,
+  Layers01Icon,
+  Login03Icon,
+  Logout03Icon,
+  Shield01Icon,
+  Timer02Icon,
+  Wallet01Icon,
+} from "@hugeicons/core-free-icons";
+import type { Position } from "@/lib/api/types";
+import { fmtDateTime } from "@/lib/format";
 import { t as tr, type Key } from "@/lib/i18n";
 import { closeReason, type Tone } from "@/lib/labels";
 import { positionLeverage } from "@/lib/leverage";
 import { add, fmt, fmtPrice, ratio, sign } from "@/lib/money";
 import { positionPnl } from "@/lib/personal-pnl";
-import { fmtDuration, priceRR } from "@/lib/trade-stats";
+import { closeReasonCode, exitView, type ExitView } from "@/lib/strategy";
+import { fmtDuration } from "@/lib/trade-stats";
 import { Icon } from "@/components/ui/icon";
-import { Pill, Row, Skeleton } from "@/components/ui/primitives";
+import { Fact, Pill } from "@/components/ui/primitives";
 import { CandleChart } from "./candle-chart";
-import { LeverageDecision } from "./leverage-decision";
+import { ShareButton } from "@/components/share/share-button";
 import { PnlAmount } from "./pnl";
 
 const VALUATION: Record<string, { label: Key; tone: Tone }> = {
@@ -27,10 +41,9 @@ const VALUATION: Record<string, { label: Key; tone: Tone }> = {
 };
 
 const toneCls = (v: string | null | undefined) => (sign(v) > 0 ? "text-primary" : sign(v) < 0 ? "text-destructive" : "");
-const time = (v: string | null) => fmtTime(v);
 
 /**
- * A position the way a futures exchange shows it: PnL and ROI up top, then size, margin and prices with their units.
+ * A position the way a futures exchange shows it: the result first (PnL and ROI), and the figures (size, margin, prices) under Details.
  * The PnL is personal (after the Trial grant cover); the trade's actual result is in the details.
  */
 export function PositionCard({ p, showAgent = true }: { p: Position; showAgent?: boolean }) {
@@ -47,10 +60,8 @@ export function PositionCard({ p, showAgent = true }: { p: Position; showAgent?:
   const fundingPending = result.state === "funding_pending";
   // ROI as exchanges show it: the net result over the trade's own money (margin). Display only.
   const roi = pnl != null && p.margin_amount && sign(p.margin_amount) > 0 ? ratio(pnl, p.margin_amount) * 100 : null;
-  const coin = p.symbol.replace(/USDT$/, "");
-  // R/R from this trade's own prices, and the target it opened with: an old 3:1 trade stays 3:1 next to new 2:1 ones
-  const rr = priceRR(p);
-  const target = pick<number | string>(p.config_snapshot, ["rr"]) ?? pick<number | string>(p.rules_snapshot, ["rr", "targetRR"]);
+  // XENO v2 (contract 2026-11-11): a trailing stop and no target that runs, so take_profit is never shown or drawn
+  const ex = exitView(p);
   // markers only change when the trade closes; a fresh object every 10s poll would rebuild the chart and lose its zoom
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const marks = useMemo(() => [p], [p.id, p.closed_at]);
@@ -75,14 +86,15 @@ export function PositionCard({ p, showAgent = true }: { p: Position; showAgent?:
         <div className="flex items-center gap-2">
           <span className="text-body font-semibold">{p.symbol}</span>
           <Icon icon={ChartCandlestickIcon} size={15} className={chart ? "text-primary" : "text-muted-foreground"} />
-          <span className={`rounded px-1.5 py-0.5 text-caption font-semibold ${short ? "bg-destructive/12 text-destructive" : "bg-primary/12 text-primary"}`}>
+          <span className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-caption font-semibold ${short ? "bg-destructive/12 text-destructive" : "bg-primary/12 text-primary"}`}>
             {tr(short ? "Short" : "Long")}
             {lev != null ? ` ${lev}×` : ""}
           </span>
-          {lev != null && <span className="rounded bg-surface-raised px-1.5 py-0.5 text-caption text-muted-foreground">{tr("Isolated")}</span>}
-          <span className="ms-auto min-w-0 truncate text-caption text-muted-foreground rtl:whitespace-normal">{isOpen ? <Elapsed since={p.opened_at} /> : closeReason(p.close_reason)}</span>
+          {/* TradeXai PRO (guide §5): a trade on the user's own Aster account, in the same list */}
+          {p.venue === "aster" && <span className="shrink-0 rounded bg-warning/15 px-1.5 py-0.5 text-caption font-bold text-warning">Aster</span>}
+          <span className="ms-auto min-w-0 truncate text-caption text-muted-foreground rtl:whitespace-normal">{isOpen ? <Elapsed since={p.opened_at} /> : closeReason(closeReasonCode(p))}</span>
         </div>
-        {showAgent && <div className="mt-0.5 text-caption text-muted-foreground">{p.agent_name}</div>}
+        {showAgent && p.agent_name && <div className="mt-0.5 text-caption text-muted-foreground">{p.agent_name}</div>}
 
         <div className="mt-3 flex items-end justify-between gap-3">
           <div className="min-w-0">
@@ -91,36 +103,23 @@ export function PositionCard({ p, showAgent = true }: { p: Position; showAgent?:
               <PnlAmount value={pnl} />
             </div>
           </div>
-          <div className="shrink-0 text-end">
-            <div className="text-caption text-muted-foreground">ROI</div>
-            <div className={`text-h2 tabular-nums ${toneCls(pnl)}`}><bdi>{roi == null ? "—" : `${roi > 0 ? "+" : roi < 0 ? "−" : ""}${Math.abs(roi).toFixed(2)}%`}</bdi></div>
+          <div className="flex shrink-0 items-end gap-3">
+            <div className="text-end">
+              <div className="text-caption text-muted-foreground">ROI</div>
+              <div className={`text-h2 tabular-nums ${toneCls(pnl)}`}><bdi>{roi == null ? "—" : `${roi > 0 ? "+" : roi < 0 ? "−" : ""}${Math.abs(roi).toFixed(2)}%`}</bdi></div>
+            </div>
+            {/* the result is what's shared, so the button sits beside it */}
+            <ShareButton subject={() => ({ kind: "position", position: p })} />
           </div>
         </div>
 
-        <dl className="mt-3 grid grid-cols-3 gap-x-3 gap-y-2.5">
-          <Cell label={tr("Size (USDT)")}>{fmt(p.entry_notional)}</Cell>
-          <Cell label={tr("Margin (USDT)")}>{fmt(p.margin_amount)}</Cell>
-          {isOpen ? <Cell label={tr("Liq. price (USDT)")}>{fmtPrice(p.liquidation_price)}</Cell> : <Cell label={tr("Held for")}>{duration(p.opened_at, p.closed_at)}</Cell>}
-          <Cell label={tr("Entry price (USDT)")}>{fmtPrice(p.entry_price)}</Cell>
-          {isOpen ? (
-            <Cell label={tr("Mark price (USDT)")}>
-              <span className="inline-flex items-center gap-1">
-                {fmtPrice(p.markPrice)}
-                {v.tone !== "ok" && <span className={`size-1.5 rounded-full ${v.tone === "bad" ? "bg-destructive" : "bg-warning"}`} title={tr(v.label)} />}
-              </span>
-            </Cell>
-          ) : (
-            <Cell label={tr("Exit price (USDT)")}>{fmtPrice(p.exit_price)}</Cell>
-          )}
-          <Cell label={tr(isOpen ? "Opened" : "Closed")}>{time(isOpen ? p.opened_at : p.closed_at)}</Cell>
-        </dl>
         {isOpen && v.tone !== "ok" && (
           <div className="mt-2">
             <Pill tone={v.tone}>{tr(v.tone === "bad" ? "No live price" : "Price delayed")}</Pill>
           </div>
         )}
 
-        {isOpen && <RangeBar p={p} />}
+        {isOpen && (ex.showTakeProfit ? <RangeBar p={p} /> : ex.trailing && <TrailLine ex={ex} />)}
       </div>
 
       <AnimatePresence initial={false}>
@@ -138,74 +137,57 @@ export function PositionCard({ p, showAgent = true }: { p: Position; showAgent?:
         aria-expanded={open}
         className="flex h-11 w-full items-center justify-between border-t border-border px-4 text-label text-muted-foreground active:text-foreground"
       >
-        {tr("Fees, funding and order steps")}
+        {tr("Details")}
         <Icon icon={ArrowDown01Icon} size={16} className={`transition-transform duration-200 ${open ? "rotate-180" : ""}`} />
       </button>
 
       <AnimatePresence initial={false}>
         {open && (
           <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.2 }} className="overflow-hidden">
-            <div className="px-4 pb-4">
-              <div className="divide-y divide-border">
-                <Row label={tr("PnL before fees (USDT)")}>
-                  <span className={`tabular-nums ${toneCls(isOpen ? p.unrealizedGross : p.gross_pnl)}`}>{fmt(isOpen ? p.unrealizedGross : p.gross_pnl, 2, { sign: true })}</span>
-                </Row>
-                <Row label={tr("Entry fee (USDT)")}>{fmt(p.entry_fee)}</Row>
-                <Row label={tr(isOpen ? "Exit fee, estimated (USDT)" : "Exit fee (USDT)")}>{fmt(isOpen ? p.estimatedExitFee : p.exit_fee)}</Row>
-                {!isOpen && p.exit_fee && <Row label={tr("Total fees (USDT)")}>{fmt(add(p.entry_fee, p.exit_fee))}</Row>}
-                {/* funding is its own line, never part of the trade fee; null means not known yet, not zero */}
-                <Row label={tr(fundingPending ? "Funding, pending (USDT)" : "Funding (USDT)")}>
-                  <span className={`tabular-nums ${toneCls(p.funding_net)}`}>{p.funding_net == null ? "—" : fmt(p.funding_net, 2, { sign: true })}</span>
-                </Row>
-                {/* the actual result stays visible; the cover is never cash added to the account */}
-                {covered && (
-                  <>
-                    <Row label={tr(isOpen ? "Trade result, estimated (USDT)" : "Trade result (USDT)")}>
-                      <span className={`tabular-nums ${toneCls(result.actual)}`}>{fmt(result.actual, 2, { sign: true })}</span>
-                    </Row>
-                    <Row label={tr(isOpen ? "Trial grant cover, estimated (USDT)" : "Trial grant cover (USDT)")}>
-                      {result.cover ? <span className="tabular-nums">{fmt(result.cover, 2, { sign: true })}</span> : <span className="text-muted-foreground">{tr("Being checked")}</span>}
-                    </Row>
-                  </>
-                )}
-                <Row label={tr("Take profit (USDT)")}>{fmtPrice(p.take_profit)}</Row>
-                <Row label={tr("Stop loss (USDT)")}>{fmtPrice(p.stop_loss)}</Row>
-                <Row label={tr("Reward : risk (price)")}>
-                  {rr ? <span dir="ltr">{`${rr} : 1`}</span> : tr("Unknown")}
-                  {target != null && <span className="text-muted-foreground"> · {tr("target {rr}", { rr: rrText(target) })}</span>}
-                </Row>
-                <Row label={tr("Quantity ({coin})", { coin })}>{fmt(p.quantity, 6)}</Row>
-                <Row label={tr("Opened")}>{fmtDateTime(p.opened_at)}</Row>
-                {!isOpen && <Row label={tr("Closed")}>{fmtDateTime(p.closed_at)}</Row>}
-              </div>
-              <p className="mt-2 text-caption text-muted-foreground">
-                {tr(
-                  isOpen
-                    ? covered
-                      ? "Estimate, net of fees and funding. The Trial grant cover is an estimate until the trade settles."
-                      : "Estimate, net of fees and funding."
-                    : fundingPending
-                      ? "Funding pending. Result and any Trial grant cover may change slightly."
-                      : covered
-                        ? "Net of fees and funding, without the loss the Trial grant covered."
-                        : "Net of fees and funding.",
-                )}{" "}
-                {tr("R/R is the TP vs SL price distance, before costs; it isn't a profit promise.")}
-              </p>
-              <Executions p={p} />
-            </div>
+            {/* only the numbers that matter, two to a row with an icon each; the stop and target are already on the card above */}
+            <dl className="grid grid-cols-2 gap-2 px-4 pb-4">
+              <Fact icon={Login03Icon} label={tr("Entry price")}>{fmtPrice(p.entry_price)}</Fact>
+              {isOpen ? (
+                <Fact icon={Activity01Icon} label={tr("Mark price")}>
+                  {fmtPrice(p.markPrice)}
+                  {v.tone !== "ok" && <span className={`ms-1 inline-block size-1.5 rounded-full align-middle ${v.tone === "bad" ? "bg-destructive" : "bg-warning"}`} title={tr(v.label)} />}
+                </Fact>
+              ) : (
+                <Fact icon={Logout03Icon} label={tr("Exit price")}>{fmtPrice(p.exit_price)}</Fact>
+              )}
+              <Fact icon={Wallet01Icon} label={tr("Margin")}>{fmt(p.margin_amount)}</Fact>
+              <Fact icon={Layers01Icon} label={tr("Size")}>{fmt(p.entry_notional)}</Fact>
+              <Fact icon={Coins01Icon} label={tr(isOpen ? "Fees, est." : "Fees")}>{fmt(add(p.entry_fee ?? "0", (isOpen ? p.estimatedExitFee : p.exit_fee) ?? "0"))}</Fact>
+              {/* funding is its own figure, never part of the fee; null means not known yet, not zero */}
+              <Fact icon={Exchange01Icon} label={tr("Funding")}>
+                {p.funding_net == null ? <span className="text-muted-foreground">{tr("Pending")}</span> : <span className={toneCls(p.funding_net)}>{fmt(p.funding_net, 2, { sign: true })}</span>}
+              </Fact>
+              {isOpen ? (
+                <>
+                  <Fact icon={Alert02Icon} label={tr("Liq. price")}>{fmtPrice(p.liquidation_price)}</Fact>
+                  <Fact icon={Calendar03Icon} label={tr("Opened")}>{fmtDateTime(p.opened_at)}</Fact>
+                </>
+              ) : (
+                <>
+                  <Fact icon={Clock01Icon} label={tr("Held for")}>{duration(p.opened_at, p.closed_at)}</Fact>
+                  <Fact icon={Calendar03Icon} label={tr("Closed at")}>{fmtDateTime(p.closed_at)}</Fact>
+                </>
+              )}
+              {/* the actual result stays visible; the cover is never cash added to the account */}
+              {covered && (
+                <>
+                  <Fact icon={ChartBarLineIcon} label={tr("Trade result")}>
+                    <span className={toneCls(result.actual)}>{fmt(result.actual, 2, { sign: true })}</span>
+                  </Fact>
+                  <Fact icon={Shield01Icon} label={tr("Trial grant cover")}>
+                    {result.cover ? fmt(result.cover, 2, { sign: true }) : <span className="text-muted-foreground">{tr("Being checked")}</span>}
+                  </Fact>
+                </>
+              )}
+            </dl>
           </motion.div>
         )}
       </AnimatePresence>
-    </div>
-  );
-}
-
-function Cell({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <dt className="truncate text-caption text-muted-foreground rtl:whitespace-normal">{label}</dt>
-      <dd className="mt-0.5 truncate text-body-sm font-medium tabular-nums">{children}</dd>
     </div>
   );
 }
@@ -245,6 +227,20 @@ function RangeBar({ p }: { p: Position }) {
   );
 }
 
+/** An open XENO v2 trade: where its trailing stop is, whether it has locked in profit, and when it closes at the latest. */
+function TrailLine({ ex }: { ex: ExitView }) {
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption">
+      <span className="text-muted-foreground">{tr("Trailing stop")}</span>
+      <span dir="ltr" className="font-semibold tabular-nums">
+        {fmtPrice(ex.stop)} USDT
+      </span>
+      {ex.profitLocked && <Pill tone="ok">{tr("Profit locked")}</Pill>}
+      {ex.maxHoldUntil && <span className="ms-auto text-muted-foreground">{tr("Closes by {time}", { time: fmtDateTime(ex.maxHoldUntil) })}</span>}
+    </div>
+  );
+}
+
 /** How long the trade has been open. There's no time exit: it closes on TP/SL, liquidation, protection or a stop. */
 function Elapsed({ since }: { since: string }) {
   const [now, setNow] = useState(() => Date.now());
@@ -266,41 +262,3 @@ function duration(from: string, to: string | null) {
   return s >= 3600 ? tr("{h}h {m}m", { h: Math.floor(s / 3600), m: Math.floor((s % 3600) / 60) }) : tr("{m}m {s}s", { m: Math.floor(s / 60), s: s % 60 });
 }
 
-const EVENT_LABEL: Record<string, Key> = { accepted: "Accepted", fill: "Filled", rejected: "Rejected", cancelled: "Cancelled", unknown: "Being resolved" };
-
-const STEP_WORD: Record<string, Key> = { entry: "entry", exit: "exit", buy: "buy", sell: "sell" };
-
-/** Mounted only while the details are open, so the orders and their decision are never fetched for a whole list or on a poll. */
-function Executions({ p }: { p: Position }) {
-  const q = useQuery({ queryKey: ["executions", p.id], queryFn: () => API.executions(p.id) });
-  if (q.isPending) return <Skeleton className="mt-3 h-16" />;
-  if (q.isError || !q.data.items.length) return null;
-  return (
-    <div className="mt-4">
-      <LeverageDecision p={p} first={q.data} />
-      <div className="mb-2 text-label text-muted-foreground">{tr("Order steps")}</div>
-      <ol className="relative ms-1.5 border-s">
-        {q.data.items.flatMap((o) =>
-          o.events.map((e: ExecutionEvent) => (
-            <li key={e.eventId} className="relative pb-3 ps-4 last:pb-0">
-              <span className={`absolute -start-[4.5px] top-1.5 size-2 rounded-full ${e.type === "fill" ? "bg-primary" : e.type === "unknown" ? "bg-warning" : e.type === "rejected" ? "bg-destructive" : "bg-muted-foreground"}`} />
-              <div className="flex items-center justify-between gap-2 text-body-sm">
-                <span className="first-letter:uppercase">
-                  {[o.intent ?? o.purpose, o.side].filter(Boolean).map((w) => (STEP_WORD[w!] ? tr(STEP_WORD[w!]) : w)).join(" ")} {EVENT_LABEL[e.type] ? tr(EVENT_LABEL[e.type]) : e.type}
-                  {e.status === "pending" && <span className="text-warning"> {tr("(pending)")}</span>}
-                </span>
-                <span className="shrink-0 text-caption text-muted-foreground">{fmtDateTime(e.occurredAt ?? e.receivedAt)}</span>
-              </div>
-              {e.fill && (
-                <div dir="ltr" className="text-start text-label font-normal text-muted-foreground tabular-nums">
-                  {fmt(e.fill.quantity, 6)} @ {fmtPrice(e.fill.price)} = {fmt(e.fill.notional)} USDT
-                </div>
-              )}
-              {e.reason && <div className="text-label font-normal text-muted-foreground">{e.reason}</div>}
-            </li>
-          )),
-        )}
-      </ol>
-    </div>
-  );
-}

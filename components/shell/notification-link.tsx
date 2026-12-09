@@ -65,7 +65,9 @@ export function NotificationLink() {
       if (!land.deposit) return;
       const fresh = await qc.fetchQuery({ queryKey: qk.trader, queryFn: API.trader, staleTime: 0 }).catch(() => undefined);
       if (location.pathname !== land.path) return;
-      const now = fresh && { pending: fresh.engagement.transactions.deposits.pending, lock: trialProfitLock(fresh.trialProfitProtection) };
+      // in the 7-day hold a deposit changes nothing, so an unlock reminder opens no deposit then
+      const lock = fresh ? trialProfitLock(fresh.trialProfitProtection) : null;
+      const now = fresh && { pending: fresh.engagement.transactions.deposits.pending, lock: lock?.state === "needs_deposit" ? lock : null };
       const open = noticeDeposit(land.deposit, ctx?.noticeKind ?? "", now);
       if (open) openDeposit(open.id, open.amount);
     });

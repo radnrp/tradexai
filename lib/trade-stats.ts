@@ -135,3 +135,17 @@ export function priceRR(p: Pick<Position, "side" | "entry_price" | "take_profit"
   if (risk <= BigInt(0) || reward < BigInt(0)) return null;
   return div(fromUnits(reward, 18), fromUnits(risk, 18), 2);
 }
+
+export type DayResult = { day: string; net: string | null };
+
+/** The `n` UTC days ending `today` (YYYY-MM-DD), oldest first. `net` is that day's value, or null when it has none. */
+export function recentDays(days: readonly { day: string; net: string }[], n: number, today: string): DayResult[] {
+  const [y, m, d] = today.split("-").map(Number);
+  const byDay = new Map(days.map((r) => [r.day, r.net]));
+  const out: DayResult[] = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const day = new Date(Date.UTC(y, m - 1, d - i)).toISOString().slice(0, 10);
+    out.push({ day, net: byDay.get(day) ?? null });
+  }
+  return out;
+}

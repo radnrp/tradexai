@@ -51,16 +51,23 @@ export function readPolicy(p: TradePolicy | null | undefined): Policy {
   };
 }
 
-type Fee = Pick<Trader, "feeBpsPerSide" | "feeBasis" | "feePolicy">;
+type Fee = Pick<Trader, "feeBpsPerSide" | "feeBasis" | "feePolicy"> & Partial<Pick<Trader, "profitShare">>;
+
+/**
+ * A funded account under platform v3: no fee per trade, a monthly share of realized profit instead. The server marks it trialExempt
+ * with rate 0 too, so this is checked before feeExempt.
+ */
+export const onProfitShare = (t: Fee) => t.feePolicy?.profitShare === true;
 
 /** New entries of this account pay nothing (a Trial under policy v2); funding still applies. */
-export const feeExempt = (t: Fee) => !!t.feePolicy?.trialExempt && (t.feePolicy.rateBps ?? t.feeBpsPerSide) === 0;
+export const feeExempt = (t: Fee) => !onProfitShare(t) && !!t.feePolicy?.trialExempt && (t.feePolicy.rateBps ?? t.feeBpsPerSide) === 0;
 
 /**
  * The fee on new entries, as GET /trader states it for this account. Open trades keep the fee they opened with, and a trade's
  * real fees are on the position, never recomputed from this.
  */
 export function feeText(t: Fee): string {
+  if (onProfitShare(t)) return tr("No trade fee; {pct} of monthly profit", { pct: pct(t.profitShare?.rateBps ?? 2500) });
   if (feeExempt(t)) return tr("None on Trial trades");
   const bps = t.feePolicy?.rateBps ?? t.feeBpsPerSide;
   const basis = t.feePolicy?.basis ?? t.feeBasis;

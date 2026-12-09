@@ -2,14 +2,15 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDown02Icon, ArrowRight01Icon, ArrowUp02Icon, CustomerSupportIcon, GiftIcon, Invoice03Icon, Notification03Icon, StarIcon } from "@hugeicons/core-free-icons";
+import { ArrowDown02Icon, ArrowRight01Icon, ArrowUp02Icon, CustomerSupportIcon, GiftIcon, Invoice03Icon, Notification03Icon } from "@hugeicons/core-free-icons";
 import { API } from "@/lib/api/client";
 import { telegramUser } from "@/lib/api/session";
 import type { Trader } from "@/lib/api/types";
 import { SUPPORT_URL } from "@/lib/env";
 import { fmt } from "@/lib/money";
-import { qk, useAfterTrader, useLedgerSync, useStatement, useTrader } from "@/lib/queries";
+import { qk, useAfterTrader, useLedgerSync, useProMode, useStatement, useTrader } from "@/lib/queries";
 import { roiText, supportHref, trialCard, trialProfitLock } from "@/lib/trader";
+import { profitShareView, type ProfitShareView } from "@/lib/strategy";
 import { haptic, openExternal } from "@/lib/telegram";
 import { t as tr } from "@/lib/i18n";
 import { ActivityItem } from "@/components/activity-item";
@@ -20,10 +21,18 @@ import { useSession } from "@/components/shell/boot-gate";
 import { OnboardingCard } from "@/components/trader/account-cards";
 import { AgentOrb } from "@/components/trader/agent-orb";
 import { AgentTour } from "@/components/trader/agent-tour";
+import { CampaignTutorialDialog } from "@/components/trader/campaign-tutorial";
 import { NextStepCard } from "@/components/trader/next-step";
+import { ProfitShareCard } from "@/components/trader/profit-share-card";
 import { TrialCard } from "@/components/trader/trial-card";
 import { TrialProfitCard } from "@/components/trader/trial-profit-card";
 import { CalculatorButton, CalculatorDialog } from "@/components/trader/calculator";
+import { ShareButton } from "@/components/share/share-button";
+import { ProHero } from "@/components/aster/aster-entry";
+import { ProOfferBar, ProUpgradeCard } from "@/components/pro/pro-offer";
+import { ProBadge } from "@/components/pro/pro-bits";
+import { ProEndedCard } from "@/components/pro/pro-ended";
+import { DocLinks } from "@/components/docs/doc-links";
 import { useProfitBubbles } from "@/components/trader/profit-events";
 import { WelcomeDialog } from "@/components/trader/welcome-dialog";
 import { PnlAmount } from "@/components/trading/pnl";
@@ -42,6 +51,8 @@ export default function Dashboard() {
   const { bubbles, done } = useProfitBubbles(after);
   const activity = useQuery({ queryKey: qk.activity(), queryFn: () => API.activity({ page: 1 }), enabled: after });
   const [tour, setTour] = useState(false);
+  // the welcome dialog goes first; once it led to the deposit sheet, the deposit tutorial waits for another open
+  const [welcome, setWelcome] = useState<"pending" | "closed" | "deposit">("pending");
   const t = trader.data;
   // a trade opening/closing, funding settling, the migration or the trial finishing moves the balance: reread the ledger from the server
   useLedgerSync(
@@ -49,13 +60,23 @@ export default function Dashboard() {
   );
   // its "real funds" button replaces the bottom banner for that step, so the same action never shows twice
   const trial = t ? trialCard(t.trial, t.engagement.recommendedCta) : null;
-  // trial profit waiting for real deposits; its button only when that's the server's next step, so a payment under way comes first
-  const profitLock = t && t.engagement.trialProfitCta?.eligible !== false ? trialProfitLock(t.trialProfitProtection) : null;
-  const profitFund = !!profitLock && t?.engagement.recommendedCta.code === "fund_to_unlock_trial_profit";
+  // trial profit waiting for real deposits, or in its 7-day hold after them (the server stops offering a deposit then, but the card
+  // stays to say when it unlocks); its button only when a deposit is the server's next step, so a payment under way comes first
+  const lock = t ? trialProfitLock(t.trialProfitProtection) : null;
+  const profitLock = lock && (lock.state === "holding" || t?.engagement.trialProfitCta?.eligible !== false) ? lock : null;
+  const profitFund = profitLock?.state === "needs_deposit" && t?.engagement.recommendedCta.code === "fund_to_unlock_trial_profit";
+  // a real account's profit share (contract 2026-11-11), one line here; never on the trial
+  const share = t ? profitShareView(t) : null;
+  // TradeXai PRO (guide §1): the PRO view puts PRO's card where the in-app agent's circle is, and a badge by the name
+  const pro = useProMode() === "pro";
+  // with PRO (its view, or a plan running) the trial and its held-back profit aren't shown on Home
+  const noTrial = pro || !!t?.pro?.active;
 
   return (
     <Page>
-      <TopBar name={user.name} supportUrl={t?.depositUi?.supportUrl} />
+      {/* TradeXai PRO's offer, at the top of Home only; it scrolls away with the page */}
+      <ProOfferBar />
+      <TopBar name={user.name} supportUrl={t?.depositUi?.supportUrl} pro={pro} />
 
       {trader.isPending ? (
         <div className="flex flex-col items-center gap-3 py-1" aria-busy aria-label={tr("Loading your agent")}>
@@ -68,19 +89,26 @@ export default function Dashboard() {
         <>
           {/* only until setup is done, so it's the first thing a new user sees */}
           <OnboardingCard t={t} onTutorial={() => setTour(true)} className="mb-3" />
-          <AgentOrb t={t} bubbles={bubbles} onBubbleDone={done} />
-          {trial && <TrialCard t={t} view={trial} className="mt-4" />}
-          {profitLock && <TrialProfitCard lock={profitLock} fund={profitFund} className="mt-4" />}
-          <AgentSummary t={t} />
+          {/* PRO ended: renew, or carry on with the in-app agent */}
+          <ProEndedCard t={t} className="mb-4" />
+          {pro ? <ProHero /> : <AgentOrb t={t} bubbles={bubbles} onBubbleDone={done} />}
+          {trial && !noTrial && <TrialCard t={t} view={trial} className="mt-4" />}
+          {/* the way to PRO, right under the trial */}
+          <ProUpgradeCard className="mt-4" />
+          {/* trial profit held back, on its own card above the numbers */}
+          {profitLock && !noTrial && <TrialProfitCard lock={profitLock} fund={profitFund} className="mt-4" />}
+          {/* balance, the four figures and the profit share in one box */}
+          <AgentSummary t={t} share={share} />
+          {/* the money actions, under the numbers and the profit share */}
           <QuickActions />
-          {t.engagement.feedbackCta?.eligible && <FeedbackInvite />}
           {!trial?.cta && !profitFund && (
             <div className="mt-3">
               <NextStepCard cta={t.engagement.recommendedCta} userId={user.id} />
             </div>
           )}
-          <WelcomeDialog t={t} userId={user.id} onTutorial={() => setTour(true)} />
+          <WelcomeDialog t={t} userId={user.id} onTutorial={() => setTour(true)} onDone={setWelcome} />
           <AgentTour open={tour} t={t} onClose={() => setTour(false)} />
+          {welcome !== "deposit" && <CampaignTutorialDialog userId={user.id} enabled={after} blocked={welcome === "pending" || tour} />}
         </>
       )}
 
@@ -98,11 +126,13 @@ export default function Dashboard() {
       ) : (
         <EmptyState icon={<Icon icon={Invoice03Icon} size={28} />} title={tr("No activity yet")} />
       )}
+
+      <DocLinks className="mt-8" />
     </Page>
   );
 }
 
-function TopBar({ name, supportUrl }: { name: string; supportUrl?: string | null }) {
+function TopBar({ name, supportUrl, pro }: { name: string; supportUrl?: string | null; pro: boolean }) {
   const photo = telegramUser()?.photo_url;
   const support = supportHref(supportUrl, SUPPORT_URL);
   return (
@@ -116,6 +146,7 @@ function TopBar({ name, supportUrl }: { name: string; supportUrl?: string | null
         )}
         <div className="flex min-w-0 items-center gap-0.5 text-body font-semibold">
           <span className="truncate">{name}</span>
+          {pro && <ProBadge className="ms-1.5" />}
           <Icon icon={ArrowRight01Icon} size={16} className="rtl:-scale-x-100 shrink-0 text-muted-foreground" />
         </div>
       </Link>
@@ -142,18 +173,6 @@ function TopBar({ name, supportUrl }: { name: string; supportUrl?: string | null
 }
 
 /** Shown only while the server says it's a good time to ask (engagement.feedbackCta). */
-function FeedbackInvite() {
-  return (
-    <Link href="/feedback" onClick={() => haptic.tap()} className="mt-4 flex items-center gap-3 rounded-lg bg-surface p-4 transition-opacity active:opacity-80">
-      <span className="grid size-10 shrink-0 place-items-center rounded-full bg-warning/12 text-warning">
-        <Icon icon={StarIcon} />
-      </span>
-      <span className="min-w-0 flex-1 text-body-sm font-semibold">{tr("Rate your experience")}</span>
-      <Icon icon={ArrowRight01Icon} size={18} className="rtl:-scale-x-100 shrink-0 text-muted-foreground" />
-    </Link>
-  );
-}
-
 /** Deposit, Withdraw and Invite as three round buttons under the circle. */
 function QuickActions() {
   const openDeposit = useOpenDeposit();
@@ -199,21 +218,21 @@ function QuickActions() {
 }
 
 /**
- * The critical numbers right under the circle (its warning chip sits with the circle): the account balance, without the Trial
- * grant and the same figure as Wallet's, and settled P&L with its ROI (one basis, all time) and the scenario calculator beside
- * them, then what can be withdrawn, open P&L and win rate. Open P&L stays in its own column, never added into the ROI; an unknown
- * value reads Pending rather than zero. Both P&Ls are personal: losses the Trial grant covered are left out; win rate stays the actual one.
+ * The critical numbers in one box under the circle: the account balance (without the Trial grant, the same figure as Wallet's) with
+ * the scenario calculator and sharing beside it; then four tiles: settled P&L with its ROI (one basis, all time), open P&L (never
+ * added into the ROI), what can be withdrawn and the win rate; then the profit share row on a real account. An unknown value reads
+ * Pending or a dash rather than zero. Both P&Ls are personal: losses the Trial grant covered are left out; win rate stays the actual one.
  */
-function AgentSummary({ t }: { t: Trader }) {
+function AgentSummary({ t, share }: { t: Trader; share: ProfitShareView | null }) {
   const st = useStatement("all", t.instanceId);
   const wr = st.data?.observedWinrate;
-  const open = t.pnl.unrealizedNetEstimate;
   const p = t.performance;
   const balance = t.balances.nonTrialEquity;
   const [calc, setCalc] = useState(false);
 
   return (
     <Card className="mt-4 p-4">
+      {/* the production layout: balance at the start, realized P&L and the two tools at the end, three figures under a line */}
       <div className="flex items-end justify-between gap-3 rtl:flex-wrap">
         <div className="min-w-0">
           <div className="text-caption text-muted-foreground">{tr("Account balance (USDT)")}</div>
@@ -226,11 +245,16 @@ function AgentSummary({ t }: { t: Trader }) {
               <bdi>{fmt(p.netPnl, 2, { sign: true })}</bdi>
             </div>
             <div className={`text-caption font-semibold tabular-nums ${p.status === "available" ? toneCls(p.roiPercent) : "text-muted-foreground"}`}>
-              {/* short on purpose: a wider column here squeezes the agent's value on small screens */}
-              {p.status === "funding_pending" ? tr("Funding pending") : tr("{roi} ROI", { roi: roiText(p.roiPercent) })}
+              {p.status === "funding_pending"
+                ? tr("Funding pending")
+                : // with Aster trades in it the ROI is an estimate (guide §5): Aster's capital is worked out from its balance
+                  tr(p.venues ? "≈{roi} ROI" : "{roi} ROI", { roi: roiText(p.roiPercent) })}
             </div>
           </div>
-          <CalculatorButton onClick={() => setCalc(true)} />
+          <div className="flex flex-col gap-2">
+            <CalculatorButton onClick={() => setCalc(true)} />
+            <ShareButton subject={() => ({ kind: "account" })} />
+          </div>
         </div>
       </div>
       {balance == null && <p className="mt-1 text-caption text-muted-foreground">{tr("Updating…")}</p>}
@@ -243,7 +267,7 @@ function AgentSummary({ t }: { t: Trader }) {
         <div className="px-1">
           <dt className="text-caption text-muted-foreground">{tr("Open PnL")}</dt>
           <dd className="mt-0.5 truncate text-body-sm font-semibold">
-            <PnlAmount value={open} />
+            <PnlAmount value={t.pnl.unrealizedNetEstimate} />
           </dd>
         </div>
         <div className="px-1">
@@ -251,7 +275,21 @@ function AgentSummary({ t }: { t: Trader }) {
           <dd className="mt-0.5 text-body-sm font-semibold tabular-nums">{wr == null ? "—" : `${Number(wr).toFixed(0)}%`}</dd>
         </div>
       </dl>
+
+      {/* TradeXai PRO: the user's own Aster account, beside the app's balance and never added to it (guide §5) */}
+      {t.balances.aster && (
+        <div className="mt-4 flex items-center justify-between gap-3 rounded-md bg-surface-raised/60 px-3.5 py-3">
+          <span className="flex min-w-0 items-center gap-2 text-label text-muted-foreground">
+            <ProBadge />
+            <span className="truncate">{tr("Aster balance (USDT)")}</span>
+          </span>
+          <span className="shrink-0 text-body-sm font-semibold tabular-nums">{fmt(t.balances.aster.equity)}</span>
+        </div>
+      )}
+      {/* the platform's share, inside the same box (real funds only) */}
+      {share && <ProfitShareCard v={share} embedded className="mt-4" />}
       <CalculatorDialog open={calc} onClose={() => setCalc(false)} balance={balance} />
     </Card>
   );
 }
+

@@ -1,6 +1,7 @@
-import type { Balances, CommunityItem, CtaCode, FeedType, OnboardingStepKey, Position, RecommendedCta, SourceMode, Trader, Trial, TrialProfitProtection, WithdrawalBlockedReason } from "./api/types";
+import type { AgentControl, Balances, CommunityItem, CtaCode, FeedType, OnboardingStepKey, Position, RecommendedCta, SourceMode, Trader, Trial, TrialProfitProtection, WithdrawalBlockedReason } from "./api/types";
 import { t as tr, type Key } from "./i18n/index.ts";
 import { serverText } from "./i18n/server-text.ts";
+import { fmtDateTime } from "./format.ts";
 import type { Tone } from "./labels";
 import { ceilTo, cmp, div, floorTo, fmt, isAmount, ratio, sign, sub, trimZeros } from "./money.ts";
 
@@ -24,10 +25,68 @@ export type TraderState = {
 
 type S = Pick<Trader, "status" | "pauseReason" | "migrationState" | "minimumCapital" | "engine" | "valuation" | "quota"> & {
   trial?: Pick<Trial, "status" | "confirmedDeposits" | "minimumRealDeposit"> | null;
+  agentControl?: Pick<AgentControl, "userPaused" | "systemPaused" | "systemPauseReason" | "pausedBy"> | null;
 };
 
-/** The single status line for the account, in the contract's priority order. */
+/**
+ * The single status line for the account, in the contract's priority order. The user's own pause (contract 2026-11-12) comes
+ * right after the migration: it's what the user chose, so it's what they see, with a system pause underneath as the reason that
+ * remains, and the system state's fix (a deposit) kept.
+ */
 export function traderState(t: S): TraderState {
+  const sys = systemState(t);
+  const c = t.agentControl;
+  if (!c?.userPaused || sys.key === "migrating") return sys;
+  return {
+    key: "user_paused",
+    tone: "idle",
+    mode: "paused",
+    // TradeXai PRO paused it (guide §2), not the user
+    title: c.pausedBy === "pro" ? tr("Paused for PRO") : tr("Paused by you"),
+    body: c.systemPaused ? (systemPauseText(c.systemPauseReason, t) ?? sys.title) : tr("No new trades. Open ones are still managed."),
+    ...(sys.cta ? { cta: sys.cta } : {}),
+  };
+}
+
+/**
+ * Why the system has paused new entries (agentControl.systemPauseReason), in the app's own words for each reason; null for one this
+ * build doesn't know, so the caller says it its own way.
+ */
+export function systemPauseText(reason: string | null | undefined, t: Pick<S, "minimumCapital" | "trial">): string | null {
+  switch (reason) {
+    case "trial_limit":
+      return tr("Your trial trades are used up. Deposit to continue.");
+    case "real_funding_required":
+      return t.trial ? tr("Invest {n} USDT to start real trading", { n: realFundingNeed(t.trial) }) : tr("Add funds to start real trading");
+    case "minimum_capital":
+      return tr("Needs at least {min} USDT to trade", { min: fmt(t.minimumCapital, 0) });
+    case "risk_drawdown":
+      return tr("Protective risk pause");
+    case "migration":
+      return tr("Settling your previous trades");
+    default:
+      return null;
+  }
+}
+
+/** What the pause does, said before it's confirmed: open trades aren't left behind. `open`: GET /trader quota.openPositions. */
+export const pauseConfirmText = (open: number) =>
+  open > 0
+    ? tr(open === 1 ? "XENO won't open new trades. Your {n} open trade is still managed and closes as planned (stop-loss, trailing stop or time limit). You can resume any time." : "XENO won't open new trades. Your {n} open trades are still managed and close as planned (stop-loss, trailing stop or time limit). You can resume any time.", { n: open })
+    : tr("XENO won't open new trades until you resume. You can resume any time.");
+
+/**
+ * After Resume, when a system pause still holds new trades back: the user's pause is gone, but nothing starts yet, and why. Null when
+ * there's nothing to add (trading resumes, or the user is still paused).
+ */
+export function resumedNote(c: Pick<AgentControl, "userPaused" | "systemPaused" | "systemPauseReason" | "entriesActive">, t: Pick<S, "minimumCapital" | "trial">): string | null {
+  if (c.userPaused || c.entriesActive || !c.systemPaused) return null;
+  const reason = systemPauseText(c.systemPauseReason, t);
+  return reason ? tr("Your pause is lifted. New trades start once this is resolved: {reason}", { reason }) : tr("Your pause is lifted. New trades start once the system pause ends.");
+}
+
+/** The account's state from the system's side alone, as if the user hadn't paused. */
+function systemState(t: S): TraderState {
   const reasons = t.valuation.reasons ?? [];
   const open = t.quota.openPositions;
   const max = t.quota.maxOpenPositions;
@@ -48,7 +107,7 @@ export function traderState(t: S): TraderState {
       tone: "pending",
       mode: "paused",
       title: tr("XENO Paused"),
-      body: t.trial ? tr("Add {n} USDT to start real trading", { n: realFundingNeed(t.trial) }) : tr("Add funds to start real trading"),
+      body: t.trial ? tr("Invest {n} USDT to start real trading", { n: realFundingNeed(t.trial) }) : tr("Add funds to start real trading"),
     };
   if (t.pauseReason) return { key: "paused", tone: "pending", mode: "paused", title: tr("New trades paused"), body: t.pauseReason.replace(/_/g, " ") };
   if (!t.engine.entriesEnabled) return { key: "entries_off", tone: "pending", mode: "paused", title: tr("New trades are temporarily off") };
@@ -56,7 +115,7 @@ export function traderState(t: S): TraderState {
     return { key: "funding", tone: "pending", mode: open ? "managing" : "waiting", title: tr("Funding settlement in progress"), body: tr("Results aren't final yet.") };
   if (reasons.includes("market_prices_unavailable"))
     return { key: "prices", tone: "pending", mode: open ? "managing" : "waiting", title: tr("Some prices are unavailable"), body: tr("Open P&L may be out of date.") };
-  if (open >= max) return { key: "max_open", tone: "ok", mode: "managing", title: tr("Managing {open} open trades", { open }), body: tr("The maximum; new entries wait.") };
+  if (open >= max) return { key: "max_open", tone: "ok", mode: "managing", title: tr("Managing {open} open trades", { open }), body: tr("That's the limit for open trades. A new one opens when one of them closes.") };
   if (t.quota.remainingEntries <= 0)
     return { key: "quota", tone: "pending", mode: open ? "managing" : "waiting", title: tr("Hourly entry limit reached"), nextSlotAt: t.quota.nextEntrySlotAt };
   if (t.status === "active")
@@ -118,7 +177,7 @@ export function trialCard(trial: Trial | null | undefined, cta: Pick<Recommended
     case "draining":
       return { ...base, title: tr("Trial entries completed"), note: tr("Finishing open trades and final settlements."), cta: realFunds };
     case "completed":
-      return { ...base, title: tr("Your XENO trial is complete"), note: realFunds ? tr("Deposit {n} USDT to keep XENO trading.", { n: need }) : tr("XENO is paused until you add funds."), cta: realFunds };
+      return { ...base, title: tr("Your XENO trial is complete"), note: realFunds ? tr("Invest {n} USDT to keep XENO trading.", { n: need }) : tr("XENO is paused until you add funds."), cta: realFunds };
     case "converted": {
       if (trial.realFundingReady) return null;
       // rounded down, so a credit just under the minimum never reads as reached (credits are what arrived, to 8 decimals)
@@ -129,7 +188,7 @@ export function trialCard(trial: Trial | null | undefined, cta: Pick<Recommended
         counter: { value: `${trimZeros(fmt(floorTo(trial.confirmedDeposits, 2), 2))} / ${min}`, label: tr("USDT deposited") },
         pct: funded,
         note: tr("XENO waits until your deposits reach {min} USDT.", { min }),
-        cta: next(tr("Deposit {n} USDT", { n: need })),
+        cta: next(tr("Invest {n} USDT", { n: need })),
       };
     }
     default:
@@ -175,15 +234,16 @@ export function trialGuide(t: Pick<Trader, "trial" | "trialProfitProtection"> | 
         a:
           profit && !profit.enabled
             ? tr("Only what Available to withdraw shows: your balance also counts open trades and locked amounts, so it can be higher and it moves.")
-            : tr("First activate your account by depositing a total of {unlock}. Then, only what Available to withdraw shows: your balance also counts open trades and locked amounts, so it can be higher and it moves.", { unlock }),
+            : tr("First activate your account by investing a total of {unlock}. Then, only what Available to withdraw shows: your balance also counts open trades and locked amounts, so it can be higher and it moves.", { unlock }),
       },
       {
         q: tr("What happens to trial profit?"),
         a: profit && !profit.enabled
           ? tr("It's added to your balance and follows the normal withdrawal rules.")
-          : tr("It's added to your balance. You can withdraw it once your real deposits reach {unlock}. Other withdrawal rules still apply.", { unlock }),
+          : profit?.holdDays
+            ? tr("It's added to your balance. You can withdraw it {days} days after your real deposits reach {unlock}. Other withdrawal rules still apply.", { unlock, days: profit.holdDays })
+            : tr("It's added to your balance. Once your real deposits reach {unlock}, it unlocks after a short hold. Other withdrawal rules still apply.", { unlock }),
       },
-      { q: tr("What if a trial trade loses?"), a: tr("The loss lowers the Trial grant and any trial profit. Before you deposit, none of your own money is at risk.") },
     ],
   };
 }
@@ -225,44 +285,88 @@ export function withdrawalBlock(
 ): string | null {
   const reason: WithdrawalBlockedReason | null = t.migrationState !== "ready" ? "migration_pending" : t.withdrawalBlockedReason;
   if (reason === "trial_profit_locked") return trialProfitText(trialProfitLock(t.trialProfitProtection)) ?? tr("A deposit unlocks your trial profit, then it's yours to withdraw.");
+  if (reason === "trial_profit_hold") {
+    const p = t.trialProfitProtection;
+    const days = holdDays(p);
+    return p?.unlockAt
+      ? tr("Withdrawals open on {date}, when your trial profit's {days}-day hold ends.", { date: fmtDateTime(p.unlockAt), days })
+      : tr("Your trial profit is in its {days}-day hold. Withdrawals open when it ends.", { days });
+  }
   if (reason) return BLOCKED[reason] ? tr(BLOCKED[reason]) : tr("Withdrawals are unavailable: {reason}.", { reason: reason.replace(/_/g, " ") });
   return t.withdrawalAvailable ? null : tr("Withdrawals are unavailable right now.");
 }
 
+/** The hold after deposits reach the minimum, in days: the server's number, 7 when an older answer doesn't say. */
+export const holdDays = (p: Pick<TrialProfitProtection, "holdDays"> | null | undefined) => p?.holdDays ?? 7;
+
 /**
- * Trial profit held back until real deposits reach the minimum (contract 2026-10-30), or null when there's nothing to say: the
- * rule is off, the condition is met or no profit is held. Amounts are the server's; the app never works them out.
+ * Trial profit that can't be withdrawn yet, or null when there's nothing to say: the rule is off, the profit is free
+ * (`withdrawalConditionMet`, the only field that says so) or none is held. Two steps (contract 2026-11-12): `needs_deposit` until
+ * real deposits reach the minimum, then `holding` for 7 days until `unlockAt`, when a deposit no longer changes anything.
+ * Amounts are the server's; the app never works them out.
  */
-export function trialProfitLock(p: Pick<TrialProfitProtection, "enabled" | "fundingConditionMet" | "lockedProfit" | "depositRemaining" | "minimumDeposit"> | null | undefined) {
-  if (!p?.enabled || p.fundingConditionMet || !(sign(p.lockedProfit) > 0)) return null;
+export function trialProfitLock(
+  p:
+    | (Pick<TrialProfitProtection, "enabled" | "fundingConditionMet" | "lockedProfit" | "depositRemaining" | "minimumDeposit"> &
+        Partial<Pick<TrialProfitProtection, "withdrawalConditionMet" | "holding" | "unlockAt" | "holdDays">>)
+    | null
+    | undefined,
+) {
+  if (!p?.enabled || p.withdrawalConditionMet || !(sign(p.lockedProfit) > 0)) return null;
   // amount: what to prefill in the deposit form, rounded up to the cent so it really reaches the minimum
-  return { locked: p.lockedProfit, remaining: p.depositRemaining, minimum: p.minimumDeposit, amount: trimZeros(ceilTo(p.depositRemaining, 2)) };
+  const base = { locked: p.lockedProfit, remaining: p.depositRemaining, minimum: p.minimumDeposit, amount: trimZeros(ceilTo(p.depositRemaining, 2)), days: holdDays(p) };
+  if (p.holding) return { ...base, state: "holding" as const, unlockAt: p.unlockAt ?? null };
+  // deposits reached without a hold: an older answer, where that meant free
+  if (p.fundingConditionMet) return null;
+  return { ...base, state: "needs_deposit" as const, unlockAt: null };
 }
 
 /**
- * An invitation, never a demand: "Unlock your trial profit with a 50 USDT deposit, then it's yours to withdraw.", or "Just 30 USDT
- * more…" once some has been deposited. The amount is the one the deposit form opens with.
+ * An invitation, never a demand: "Deposit 50 USDT and your trial profit unlocks 7 days later.", or "Just 30 USDT more…" once some
+ * has been deposited, with the amount the deposit form opens with; in the hold, the date it unlocks.
  */
 export const trialProfitText = (l: ReturnType<typeof trialProfitLock>) =>
   l &&
-  (cmp(l.remaining, l.minimum) < 0
-    ? tr("Just {amount} USDT more unlocks your trial profit, then it's yours to withdraw.", { amount: l.amount })
-    : tr("Unlock your trial profit with a {amount} USDT deposit, then it's yours to withdraw.", { amount: l.amount }));
+  (l.state === "holding"
+    ? l.unlockAt
+      ? tr("Your trial profit unlocks on {date}, {days} days after your deposits reached {min} USDT.", { date: fmtDateTime(l.unlockAt), days: l.days, min: fmt(l.minimum, 0) })
+      : tr("Your trial profit unlocks {days} days after your deposits reached {min} USDT.", { days: l.days, min: fmt(l.minimum, 0) })
+    : cmp(l.remaining, l.minimum) < 0
+      ? tr("Just {amount} USDT more, and your trial profit unlocks {days} days later.", { amount: l.amount, days: l.days })
+      : tr("Invest {amount} USDT and your trial profit unlocks {days} days later.", { amount: l.amount, days: l.days }));
 
 /**
- * The figure beside open trades on Statement: the profit made on trial trades while it's held back, the same number as Home and
- * Wallet. Once the account is activated the server reports that as 0 though the profit was real, so the balance takes its place.
- * Never the account value: the grant is in it.
+ * POST /withdrawals' TRIAL_PROFIT_LOCKED, from its `details` (never its message): in the hold, when it unlocks and what can leave
+ * until then; before it, what's left to deposit, with the amount for the deposit form.
+ */
+export function trialProfitLockedError(d: (Parameters<typeof trialProfitLock>[0] & { withdrawable?: string | null }) | null | undefined) {
+  if (d?.holding) {
+    const date = d.unlockAt ? fmtDateTime(d.unlockAt) : null;
+    const until = d.withdrawable != null ? tr("Until then you can withdraw up to {amount} USDT.", { amount: fmt(d.withdrawable) }) : "";
+    const when = date
+      ? tr("Your trial profit unlocks on {date}, {days} days after your deposits reached {min} USDT.", { date, days: holdDays(d), min: fmt(d.minimumDeposit, 0) })
+      : tr("Your trial profit unlocks {days} days after your deposits reached {min} USDT.", { days: holdDays(d), min: fmt(d.minimumDeposit, 0) });
+    return { title: tr("Your trial profit is on hold"), text: until ? `${when} ${until}` : when, fund: null };
+  }
+  const lock = trialProfitLock(d);
+  return { title: tr("Your trial profit is waiting"), text: trialProfitText(lock), fund: lock?.state === "needs_deposit" ? lock.amount : null };
+}
+
+/**
+ * The figure beside open trades on Statement: the profit made on trial trades while it's held back (waiting for deposits, or in
+ * its 7-day hold), the same number as Home and Wallet. Once released the server reports that as 0 though the profit was real, so
+ * the balance takes its place. Never the account value: the grant is in it.
  */
 export function statementFigure(t: { balances: Pick<Balances, "nonTrialEquity">; trialProfitProtection?: TrialProfitProtection | null }) {
   const p = t.trialProfitProtection;
-  return p?.enabled && !p.fundingConditionMet
+  return p?.enabled && (!p.fundingConditionMet || !!p.holding)
     ? { label: "Trial profit" as const, value: p.lockedProfit as string | null, profit: true }
     : { label: "Account balance" as const, value: t.balances.nonTrialEquity, profit: false };
 }
 
 /**
- * A new withdrawal asks for the account to be activated first: real deposits reaching the minimum, for every account. Product decision
+ * A new withdrawal asks for the account to be activated first: real deposits reaching the minimum, for every account. That's
+ * `fundingConditionMet` on purpose: it stays true through the trial profit's 7-day hold, when other money can still leave. Product decision
  * of 2026-11-01, deliberately stricter than contract 2026-10-30, which would let other income (referrals) leave: the server still
  * accepts those, only the app doesn't offer them. Past withdrawals stay openable.
  */
@@ -270,15 +374,19 @@ export function withdrawActivation(t: { trialProfitProtection?: TrialProfitProte
   const p = t.trialProfitProtection;
   if (!p?.enabled || p.fundingConditionMet) return null;
   const amount = trimZeros(ceilTo(p.depositRemaining, 2));
-  return { amount, step: cmp(p.depositRemaining, p.minimumDeposit) < 0 ? tr("To activate, you need to deposit at least {amount} USDT more.", { amount }) : tr("To activate, you need to deposit at least {amount} USDT.", { amount }) };
+  return { amount, step: cmp(p.depositRemaining, p.minimumDeposit) < 0 ? tr("To activate, you need to invest at least {amount} USDT more.", { amount }) : tr("To activate, you need to invest at least {amount} USDT.", { amount }) };
 }
 
-/** The same condition under Wallet's "Trial profit awaiting funding" row, with what's still to deposit in it. */
+/** The same condition under Wallet's trial profit row, with what's still to deposit in it; in the hold, the date it unlocks. */
 export const trialProfitFundingText = (l: ReturnType<typeof trialProfitLock>) =>
   l &&
-  (cmp(l.remaining, l.minimum) < 0
-    ? tr("Continue with real funds: deposit {amount} USDT more to meet the withdrawal requirement.", { amount: l.amount })
-    : tr("Continue with real funds: deposit {amount} USDT to meet the withdrawal requirement.", { amount: l.amount }));
+  (l.state === "holding"
+    ? l.unlockAt
+      ? tr("Unlocks on {date}. Another deposit doesn't bring it forward.", { date: fmtDateTime(l.unlockAt) })
+      : tr("Unlocks {days} days after your deposits reached {min} USDT.", { days: l.days, min: fmt(l.minimum, 0) })
+    : cmp(l.remaining, l.minimum) < 0
+      ? tr("Continue with real funds: invest {amount} USDT more. Your trial profit unlocks {days} days later.", { amount: l.amount, days: l.days })
+      : tr("Continue with real funds: invest {amount} USDT. Your trial profit unlocks {days} days later.", { amount: l.amount, days: l.days }));
 
 /** The server's withdrawal message, in plain words where we know it (no error codes exist for these yet). */
 export function withdrawalErrorText(message: string): string {
@@ -415,19 +523,20 @@ export function positionRoi(p: Pick<Position, "net_pnl" | "margin_amount" | "ent
 /** An ROI the server already gives as a percentage ("2.40000000" → "+2.40%"); unknown stays "—", never 0%. */
 export const roiText = (v: string | null | undefined) => (v == null ? "—" : `${fmt(v, 2, { sign: true })}%`);
 
-const ON_TRIAL: Key = "XENO is trading on your free trial";
+// kept short (2026-11-26): the trial is still named, so the grant never reads as the user's money; real funds need no qualifier
+const ON_TRIAL: Key = "XENO is trading on trial";
 const SOURCE: Record<SourceMode, Key> = {
   trial: ON_TRIAL,
   trial_with_profits: ON_TRIAL,
-  mixed: "XENO is trading your funds",
-  real: "XENO is trading your real funds",
+  mixed: "XENO is trading",
+  real: "XENO is trading",
   empty: "Add funds to continue trading",
   unavailable: "Updating your trading balance",
 };
 
 /** What XENO is trading with. While it can't trade, its real state instead: never "is trading" then. */
 export function tradingSource(t: S & { balances: Pick<Balances, "sourceMode"> }): string {
-  if (t.migrationState !== "ready" || t.status !== "active" || !t.engine.entriesEnabled) return traderState(t).title;
+  if (t.migrationState !== "ready" || t.status !== "active" || !t.engine.entriesEnabled || t.agentControl?.userPaused) return traderState(t).title;
   // the grant can run out before the trial does: what's left is still no deposit, so never "real funds"
   if (t.trial && t.trial.status !== "converted") return tr(t.trial.status === "ready" ? "XENO is looking for its first trade" : ON_TRIAL);
   return tr(SOURCE[t.balances.sourceMode] ?? SOURCE.unavailable);

@@ -10,6 +10,7 @@ import { type OrbMode, roiText } from "@/lib/trader";
 import { t as tr } from "@/lib/i18n";
 import { useFundXeno } from "@/components/deposit/deposit-sheet";
 import { type ProfitBubble, type RecentBubble, useRecentProfitBubbles } from "@/components/trader/profit-events";
+import { AgentControlButton } from "@/components/trader/agent-control";
 import { useAgentStatus } from "@/components/trader/use-agent-status";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -28,7 +29,7 @@ const COLOR: Record<OrbMode, string> = {
  * Home's centrepiece: the agent as a big live circle saying what it's doing. It sweeps while it looks for entries and
  * pulses while trades are open; every new settled profit floats up as a bubble and pops, and between them the account's
  * own profits from the last 7 days rise again, each with its coin and age. The money is on the card below it.
- * Tapping it opens the agent. It has no start/stop: the server runs the account.
+ * Tapping it opens the agent. Under it, the user can pause the agent (new trades) or resume it.
  */
 export function AgentOrb({ t, bubbles, onBubbleDone }: { t: Trader; bubbles: ProfitBubble[]; onBubbleDone: (id: string) => void }) {
   const { s, title, short, mode, warn } = useAgentStatus(t);
@@ -108,21 +109,25 @@ export function AgentOrb({ t, bubbles, onBubbleDone }: { t: Trader; bubbles: Pro
         </div>
       </div>
 
-      {/* why it's in this state, in one short line right where the eye already is */}
-      {short && (
-        <p
-          role={warn ? "alert" : "status"}
-          className={`mt-1 inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1.5 text-label ${warn ? "bg-warning/10 text-warning" : "bg-surface-raised text-muted-foreground"}`}
-        >
-          <Icon icon={warn ? Alert02Icon : InformationCircleIcon} size={14} className="shrink-0" />
-          <span className="truncate">{short}</span>
-        </p>
-      )}
-      {s.cta === "deposit" && (
-        <Button size="sm" className="mt-3" icon={<Icon icon={ArrowDown02Icon} size={16} />} onClick={() => fundXeno()}>
-          {tr("Deposit to trade")}
-        </Button>
-      )}
+      {/* under the circle, one centred column of one width: why it's in this state (plain text unless it's a warning), then the
+          one action, so the line and the button line up instead of two pills of different sizes */}
+      <div className="mt-2 flex w-full max-w-64 flex-col items-center gap-3">
+        {short && (
+          <p
+            role={warn ? "alert" : "status"}
+            className={`inline-flex max-w-full items-center gap-1.5 text-center text-label tabular-nums ${warn ? "rounded-2xl bg-warning/10 px-3 py-1.5 text-warning" : "text-muted-foreground"}`}
+          >
+            <Icon icon={warn ? Alert02Icon : InformationCircleIcon} size={14} className="shrink-0" />
+            <span className="line-clamp-2">{short}</span>
+          </p>
+        )}
+        {s.cta === "deposit" && (
+          <Button size="sm" block icon={<Icon icon={ArrowDown02Icon} size={16} />} onClick={() => fundXeno()}>
+            {tr("Deposit to trade")}
+          </Button>
+        )}
+        <AgentControlButton t={t} className="flex w-full flex-col items-center text-center" />
+      </div>
     </section>
   );
 }

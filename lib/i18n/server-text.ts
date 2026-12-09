@@ -26,6 +26,7 @@ const FA: Record<string, string> = {
   "Trading state is managed automatically": "وضعیت ترید خودکار مدیریت می‌شود",
   "Trial profit withdrawals require at least 50 USDT in confirmed real deposits": "برداشت سود تریال به دست‌کم 50 USDT واریز واقعی تأییدشده نیاز دارد",
   "Trial profit withdrawals require confirmed real deposits of 50 USDT": "برداشت سود تریال به 50 USDT واریز واقعی تأییدشده نیاز دارد",
+  "Trial profit unlocks 7 days after your confirmed deposits reached 50 USDT": "سود تریال 7 روز بعد از رسیدن واریزهای تأییدشدهٔ شما به 50 USDT آزاد می‌شود",
   "Wait 60 seconds before resending": "قبل از ارسال دوباره 60 ثانیه صبر کنید",
   "Withdrawal is not awaiting OTP": "این برداشت منتظر کد نیست",
   "Withdrawal not found": "برداشت پیدا نشد",

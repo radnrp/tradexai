@@ -1,6 +1,6 @@
 "use client";
 import Image from "next/image";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { ArrowDown02Icon, PlayCircleIcon } from "@hugeicons/core-free-icons";
 import xeno from "@/assets/agents/XENO_robot_icon.svg";
@@ -18,27 +18,34 @@ const KEY = "txai.welcomed.";
  * Shown once per user on a new account. "Trading started" only when the server reports the agent active with entries
  * allowed and a trial that isn't still waiting for its first entry; otherwise it says what's actually happening (the trial is
  * ready, getting ready, or a deposit is needed). The trial reads as free trades, never as money received.
+ * `onDone` once it's out of the way (never shown, or closed; "deposit" when it led to the deposit sheet), so Home never opens
+ * another popup on top of it.
  */
-export function WelcomeDialog({ t, userId, onTutorial }: { t: Trader; userId: string; onTutorial: () => void }) {
+export function WelcomeDialog({ t, userId, onTutorial, onDone }: { t: Trader; userId: string; onTutorial: () => void; onDone?: (via: "closed" | "deposit") => void }) {
   const tutorialDone = t.onboarding.steps.find((s) => s.key === "tutorial_watched")?.complete ?? true;
-  const [open, setOpen] = useState(() => {
-    if (tutorialDone) return false;
+  // "deposit": closed by its Deposit button, into the deposit sheet
+  const [status, setStatus] = useState<"open" | "closed" | "deposit">(() => {
+    if (tutorialDone) return "closed";
     try {
-      return !localStorage.getItem(KEY + userId);
+      return localStorage.getItem(KEY + userId) ? "closed" : "open";
     } catch {
-      return false;
+      return "closed";
     }
   });
+  const open = status === "open";
   const reduce = useReducedMotion();
   const fundXeno = useFundXeno();
+  useEffect(() => {
+    if (status !== "open") onDone?.(status);
+  }, [status, onDone]);
 
-  const started = t.status === "active" && !t.pauseReason && t.engine.entriesEnabled && t.migrationState === "ready";
+  const started = t.status === "active" && !t.pauseReason && t.engine.entriesEnabled && t.migrationState === "ready" && !t.agentControl?.userPaused;
   const needsDeposit = t.pauseReason === "minimum_capital";
   // the Trial is a number of entries, not a time span
   const trialTrades = t.trial && (t.trial.status === "ready" || t.trial.status === "active") ? t.trial.limit : null;
 
-  const close = () => {
-    setOpen(false);
+  const close = (via: "closed" | "deposit" = "closed") => {
+    setStatus(via);
     try {
       localStorage.setItem(KEY + userId, "1");
     } catch {}
@@ -71,7 +78,7 @@ export function WelcomeDialog({ t, userId, onTutorial }: { t: Trader; userId: st
               ? tr("Your free trial includes up to {n} trades, no deposit needed. XENO trades with a Trial grant, which isn't your money and can't be withdrawn.", { n: trialTrades })
               : tr("Your agent is live. It trades around the clock; every deposit adds to the same account.")
             : needsDeposit
-              ? tr("Deposit at least {n} USDT and it starts trading by itself.", { n: fmt(t.minimumCapital, 0) })
+              ? tr("Invest at least {n} USDT and it starts trading by itself.", { n: fmt(t.minimumCapital, 0) })
               : tr("It starts on its own in a moment. Nothing to set up.")}
         </DialogDescription>
 
@@ -82,14 +89,14 @@ export function WelcomeDialog({ t, userId, onTutorial }: { t: Trader; userId: st
               block
               icon={<Icon icon={ArrowDown02Icon} size={18} />}
               onClick={() => {
-                close();
+                close("deposit");
                 fundXeno();
               }}
             >
               {tr("Deposit")}
             </Button>
           ) : (
-            <Button size="lg" block onClick={close}>
+            <Button size="lg" block onClick={() => close()}>
               {tr("See my agent")}
             </Button>
           )}
@@ -106,7 +113,6 @@ export function WelcomeDialog({ t, userId, onTutorial }: { t: Trader; userId: st
             {tr("How it works")}
           </Button>
         </div>
-        <p className="text-caption text-muted-foreground">{tr("Results aren't guaranteed. You can lose money.")}</p>
       </DialogContent>
     </Dialog>
   );

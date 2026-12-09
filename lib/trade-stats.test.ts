@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Position } from "./api/types";
-import { divInt, fmtDuration, maxDrawdown, priceRR, tradeStats } from "./trade-stats.ts";
+import { divInt, fmtDuration, maxDrawdown, priceRR, recentDays, tradeStats } from "./trade-stats.ts";
 
 const t = (net: string, i: number, symbol = "BTCUSDT", agent = "Evo"): Position =>
   ({
@@ -81,3 +81,17 @@ test("price R/R comes from the trade's own prices", () => {
   assert.equal(priceRR(p("short", "100", "94", "98")), null);
   assert.equal(priceRR(p("long", "100", "96", "98")), null);
 });
+
+test("recentDays: n days ending today, oldest first, gaps are null", () => {
+  const r = recentDays([{ day: "2026-11-20", net: "5" }, { day: "2026-11-24", net: "-2" }], 5, "2026-11-24");
+  assert.deepEqual(r, [
+    { day: "2026-11-20", net: "5" }, { day: "2026-11-21", net: null }, { day: "2026-11-22", net: null },
+    { day: "2026-11-23", net: null }, { day: "2026-11-24", net: "-2" },
+  ]);
+});
+test("recentDays: ignores days outside the window and crosses month ends", () => {
+  const r = recentDays([{ day: "2026-10-01", net: "9" }, { day: "2026-10-31", net: "1" }], 3, "2026-11-01");
+  assert.deepEqual(r.map((d) => d.day), ["2026-10-30", "2026-10-31", "2026-11-01"]);
+  assert.deepEqual(r.map((d) => d.net), [null, "1", null]);
+});
+test("recentDays: no rows gives n empty days", () => assert.ok(recentDays([], 14, "2026-11-24").every((d) => d.net === null)));

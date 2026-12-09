@@ -6,6 +6,7 @@ import { fmtDateTime } from "@/lib/format";
 import { t as tr } from "@/lib/i18n";
 import { atLeverageCap, entryOrderOf, findEntryOrder, higherLeverageReasons, positionLeverage, readDecision } from "@/lib/leverage";
 import { fmt } from "@/lib/money";
+import { exitView } from "@/lib/strategy";
 import { Row } from "@/components/ui/primitives";
 
 /**
@@ -38,7 +39,8 @@ export function LeverageDecision({ p, first }: { p: Position; first: ExecutionPa
           {`${fmt(d.selected.estimatedRisk)} USDT`}
           <span className="block text-caption text-muted-foreground">{tr("{pct} of account", { pct: `${fmt(d.selected.estimatedRiskPercent)}%` })}</span>
         </Row>
-        <Row label={tr("Estimated net reward at TP")}>{`${fmt(d.selected.estimatedNetReward)} USDT`}</Row>
+        {/* a trailing-stop trade has no target that runs, so there's no reward at TP to estimate */}
+        {exitView(p).showTakeProfit && <Row label={tr("Estimated net reward at TP")}>{`${fmt(d.selected.estimatedNetReward)} USDT`}</Row>}
       </div>
       {reasons.length > 0 ? (
         <div className="mt-3">

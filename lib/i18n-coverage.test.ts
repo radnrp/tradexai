@@ -6,7 +6,7 @@ import { test } from "node:test";
 const SCREENS = ["app", "components"].flatMap((d) => (readdirSync(d, { recursive: true }) as string[]).filter((f) => f.endsWith(".tsx")).map((f) => `${d}/${f}`));
 
 /** Names and codes that stay in Latin in both languages. */
-const BRANDS = /^(XENO|EVO|LUMO|USDT|USDC|TradeXai|English|ROI|P&L|R\/R|SL|TP|UTC)$/;
+const BRANDS = /^(XENO|EVO|LUMO|USDT|USDC|TradeXai|PRO|Aster|English|ROI|P&L|R\/R|SL|TP|UTC)$/;
 const hasWords = (s: string) => s.split(/[^A-Za-z&/]+/).some((w) => w.length > 1 && !BRANDS.test(w));
 
 /** English text left in a source file. Tables of keys aren't flagged: `label: "Home"` is fine when t() reads it at render. */

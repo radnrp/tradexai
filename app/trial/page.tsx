@@ -48,7 +48,6 @@ export default function TrialPage() {
           </div>
         ))}
       </Card>
-      <p className="mt-3 px-1 text-caption text-muted-foreground">{t("Results aren't guaranteed. Once you deposit, you can lose money.")}</p>
     </Page>
   );
 }

@@ -3,7 +3,6 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
-  Alert02Icon,
   ArrowLeft01Icon,
   ChartLineData02Icon,
   Clock01Icon,
@@ -15,10 +14,13 @@ import {
   Target02Icon,
   Wallet01Icon,
 } from "@hugeicons/core-free-icons";
-import { feeExempt, feeText, readPolicy } from "@/lib/agent-info";
+import { feeExempt, feeText, onProfitShare, readPolicy } from "@/lib/agent-info";
+import { strategyOf } from "@/lib/strategy";
+import { holdDays } from "@/lib/trader";
 import { API } from "@/lib/api/client";
 import { dirSign, t as tr } from "@/lib/i18n";
 import type { Trader } from "@/lib/api/types";
+import { fmtDateTime } from "@/lib/format";
 import { fmt } from "@/lib/money";
 import { qk } from "@/lib/queries";
 import { haptic } from "@/lib/telegram";
@@ -28,13 +30,42 @@ import { Sheet } from "@/components/ui/sheet";
 
 type IconSvg = Parameters<typeof Icon>[0]["icon"];
 type Slide = { icon: IconSvg; color: string; title: string; body: string; points: { icon: IconSvg; text: string }[] };
-type Facts = Pick<Trader, "tradePolicy" | "quota" | "feeBpsPerSide" | "feeBasis" | "feePolicy" | "minimumCapital" | "trial" | "trialProfitProtection">;
+type Facts = Pick<Trader, "tradePolicy" | "quota" | "feeBpsPerSide" | "feeBasis" | "feePolicy" | "profitShare" | "minimumCapital" | "trial" | "trialProfitProtection">;
 
 // each slide has its own color so the steps feel distinct; numbers come from GET /trader so the guide can't drift from the rules
 function slides(t: Facts): Slide[] {
   const p = readPolicy(t.tradePolicy);
   const lev = p.leverage != null ? `${p.leverage}×` : p.maxLeverage != null ? tr("up to {n}×", { n: p.maxLeverage }) : tr("auto");
   const profit = t.trialProfitProtection;
+  // XENO v2 on a funded account (contract 2026-11-11): a trailing stop, no fixed target, a time limit, and a profit share for a fee
+  const strategy = strategyOf(t);
+  const v2 = strategy?.exitMode === "trailing";
+  const fee = onProfitShare(t) ? feeText(t) : feeExempt(t) ? tr("No fee on Trial trades; funding still applies") : tr("Fee {fee}", { fee: feeText(t) });
+  const exits: Slide = v2
+    ? {
+        icon: Target02Icon,
+        color: "var(--color-warning)",
+        title: tr("Exits follow the price"),
+        body:
+          strategy?.maxHoldingHours != null
+            ? tr("A trailing stop moves with the price in your favour. No fixed target; each trade closes within {h} hours.", { h: strategy.maxHoldingHours })
+            : tr("A trailing stop moves with the price in your favour. No fixed target."),
+        // two points, like every slide (the slide has a fixed height); open slots and risk per trade are in Agent info
+        points: [
+          { icon: Layers01Icon, text: tr("Usually 2 to 5 trades a day; hours can pass without one") },
+          { icon: PieChartIcon, text: fee },
+        ],
+      }
+    : {
+        icon: Target02Icon,
+        color: "var(--color-warning)",
+        title: tr("Every trade has an exit"),
+        body: tr("Take profit or stop loss. No time limit."),
+        points: [
+          { icon: Layers01Icon, text: tr("Up to {h} new trades an hour, {o} open at once", { h: t.quota.hourlyEntryLimit, o: t.quota.maxOpenPositions }) },
+          { icon: PieChartIcon, text: fee },
+        ],
+      };
   return [
     {
       icon: Robot01Icon,
@@ -42,7 +73,7 @@ function slides(t: Facts): Slide[] {
       title: tr("Meet your agent"),
       body: tr("It trades crypto for you, long or short, 24/7."),
       points: [
-        { icon: Clock01Icon, text: tr("Always on. Nothing to start or stop") },
+        { icon: Clock01Icon, text: tr("Runs on its own. You can pause new trades any time") },
         { icon: ChartLineData02Icon, text: tr("Top {n} coins, leverage {lev}", { n: p.universe, lev }) },
       ],
     },
@@ -53,29 +84,19 @@ function slides(t: Facts): Slide[] {
       body: tr("Every deposit goes to the same account."),
       points: [
         { icon: GiftIcon, text: t.trial ? tr("Your first {n} trades are a free trial. It's not money you can withdraw", { n: t.trial.limit }) : tr("The Trial grant trades too, but can't be withdrawn") },
-        { icon: Coins01Icon, text: profit?.enabled && !profit.fundingConditionMet ? tr("Trial profit can be withdrawn once your deposits reach {n} USDT", { n: fmt(profit.minimumDeposit, 0) }) : tr("Settled profit can be withdrawn") },
+        // free only once withdrawalConditionMet: deposits reaching the minimum start a 7-day hold (contract 2026-11-12)
+        {
+          icon: Coins01Icon,
+          text:
+            profit?.enabled && !profit.withdrawalConditionMet && !profit.fundingConditionMet
+              ? tr("Trial profit can be withdrawn {days} days after your deposits reach {n} USDT", { days: holdDays(profit), n: fmt(profit.minimumDeposit, 0) })
+              : profit?.enabled && profit.holding && profit.unlockAt
+                ? tr("Trial profit can be withdrawn from {date}", { date: fmtDateTime(profit.unlockAt) })
+                : tr("Settled profit can be withdrawn"),
+        },
       ],
     },
-    {
-      icon: Target02Icon,
-      color: "var(--color-warning)",
-      title: tr("Every trade has an exit"),
-      body: tr("Take profit or stop loss. No time limit."),
-      points: [
-        { icon: Layers01Icon, text: tr("Up to {h} new trades an hour, {o} open at once", { h: t.quota.hourlyEntryLimit, o: t.quota.maxOpenPositions }) },
-        { icon: PieChartIcon, text: feeExempt(t) ? tr("No fee on Trial trades; funding still applies") : tr("Fee {fee}", { fee: feeText(t) }) },
-      ],
-    },
-    {
-      icon: Alert02Icon,
-      color: "var(--color-destructive)",
-      title: tr("Know the risk"),
-      body: tr("Results aren't guaranteed. You can lose money."),
-      points: [
-        { icon: Wallet01Icon, text: tr("Below {n} USDT, new trades pause", { n: fmt(t.minimumCapital, 0) }) },
-        { icon: Alert02Icon, text: tr("Only risk what you can afford") },
-      ],
-    },
+    exits,
   ];
 }
 

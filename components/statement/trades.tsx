@@ -27,8 +27,11 @@ function usePositionPage(kind: Kind, page: number, range: Range, agent?: string)
   });
 }
 
-/** Open and closed trades, each on its own 5-per-page list. Remount (key) on range / agent change to reset the pages. */
-export function Trades({ range, agent, showAgent = !agent }: { range: Range; agent?: string; showAgent?: boolean }) {
+/**
+ * Open and closed trades, each on its own 5-per-page list. Remount (key) on range / agent change to reset the pages.
+ * `showResult` off drops the open / closed result row above the list, for a page that already shows those figures.
+ */
+export function Trades({ range, agent, showAgent = !agent, showResult = true }: { range: Range; agent?: string; showAgent?: boolean; showResult?: boolean }) {
   const [picked, setKind] = useState<Kind | null>(null);
   const [page, setPage] = useState({ open: 1, closed: 1 });
   const open = usePositionPage("open", page.open, range, agent);
@@ -62,7 +65,7 @@ export function Trades({ range, agent, showAgent = !agent }: { range: Range; age
       />
 
       {/* personal, like the cards below */}
-      {st.data && total > 0 && (
+      {showResult && st.data && total > 0 && (
         <div className="rounded-md bg-surface px-3.5 py-2.5 text-body-sm">
           <div className="flex items-center justify-between gap-3">
             <span className="text-muted-foreground">{t(kind === "open" ? "Open result now" : "Closed result")}</span>

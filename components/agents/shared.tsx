@@ -65,8 +65,12 @@ export function useRename(inst: Pick<AgentInstance, "id">) {
   return { rename, busy, pending };
 }
 
-/** Where the agent's money sits right now, as one bar with a legend. Display only. */
-export function MoneySplit({ inst }: { inst: AgentInstance }) {
+/**
+ * Where the agent's money sits right now, as one bar with a legend. Display only. `max`: the account's open-trade limit from GET /trader
+ * when known; XENO v2 allows 6 while the instance's own rules still say 3 (contract 2026-11-11).
+ */
+export function MoneySplit({ inst, max: maxOpen }: { inst: AgentInstance; max?: number }) {
+  const max = maxOpen ?? maxOpenOf(inst);
   const parts = (
     [
     { label: "Free", value: inst.cash, cls: "bg-foreground/70" },
@@ -80,8 +84,8 @@ export function MoneySplit({ inst }: { inst: AgentInstance }) {
       <div className="flex items-center justify-between">
         <span className="text-caption text-muted-foreground">{t("Where its money is (USDT)")}</span>
         <span className="flex items-center gap-2 text-caption text-muted-foreground">
-          <TradeSlots open={inst.openPositions} max={maxOpenOf(inst)} scanning={inst.status === "active" && inst.executionState === "waiting_for_signal"} />
-          {t("{open} of {max} open", { open: inst.openPositions, max: maxOpenOf(inst) })}
+          <TradeSlots open={inst.openPositions} max={max} scanning={inst.status === "active" && inst.executionState === "waiting_for_signal"} />
+          {t("{open} of {max} open", { open: inst.openPositions, max })}
         </span>
       </div>
       <div className="mt-2 flex h-2 gap-0.5 overflow-hidden rounded-full bg-surface-raised">

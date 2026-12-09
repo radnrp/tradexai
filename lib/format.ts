@@ -3,6 +3,7 @@ import { getLang, type Lang } from "./i18n/index.ts";
 function build(date: string, relative: string) {
   return {
     dateTime: new Intl.DateTimeFormat(date, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
+    dateTimeFull: new Intl.DateTimeFormat(date, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }),
     timeOnly: new Intl.DateTimeFormat(date, { hour: "2-digit", minute: "2-digit", hour12: false }),
     dateOnlyUtc: new Intl.DateTimeFormat(date, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }),
     dayUtc: new Intl.DateTimeFormat(date, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }),
@@ -18,6 +19,8 @@ const f = () => (built[getLang()] ??= build(...LOCALES[getLang()]));
 const toDate = (v: string | number) => new Date(v);
 
 export const fmtDateTime = (v: string | number | null | undefined) => (v == null ? "—" : f().dateTime.format(toDate(v)));
+/** Date with its year and the time, in the user's own time zone, for something that's read later (a shared picture). */
+export const fmtDateTimeFull = (v: string | number | null | undefined) => (v == null ? "—" : f().dateTimeFull.format(toDate(v)));
 /** Clock time in the user's own time zone ("03:30"). */
 export const fmtTime = (v: string | number | null | undefined) => (v == null ? "—" : f().timeOnly.format(toDate(v)));
 export const fmtDateUtc = (v: string | number | null | undefined) => (v == null ? "—" : f().dateOnlyUtc.format(toDate(v)));

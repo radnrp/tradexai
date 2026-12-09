@@ -5,6 +5,8 @@ import { Cancel01Icon, StarIcon } from "@hugeicons/core-free-icons";
 import { API } from "@/lib/api/client";
 import { countOpen, neverSentFeedback, promptShown, type PromptMemo } from "@/lib/feedback";
 import { noticeTarget } from "@/lib/notice-link";
+import { docPath } from "@/lib/docs";
+import { isProStartParam } from "@/lib/pro";
 import { qk, useAfterTrader } from "@/lib/queries";
 import { haptic, tg } from "@/lib/telegram";
 import { t } from "@/lib/i18n";
@@ -64,7 +66,9 @@ export function FeedbackPrompt({ userId }: { userId: string }) {
 
   useEffect(() => {
     if (!after || !dueThisLaunch(userId)) return;
-    if (noticeTarget(tg()?.initDataUnsafe.start_param)) return;
+    // a bot link (a notification, a document or an Aster message) goes first
+    const start = tg()?.initDataUnsafe.start_param;
+    if (noticeTarget(start) || docPath(start) || isProStartParam(start)) return;
     let live = true;
     const t = setTimeout(async () => {
       const e = await qc.fetchQuery({ queryKey: qk.feedbackEligibility, queryFn: API.feedbackEligibility }).catch(() => null);

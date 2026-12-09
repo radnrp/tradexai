@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -60,6 +61,29 @@ test("money and risk sentences keep their full meaning in persian", () => {
   // sending the wrong coin loses the user's money; the tokens themselves aren't what's lost
   assert.match(fa["Send only {coin}. Other tokens or networks are lost."], /پولتان از بین می‌رود/);
   assert.match(fa["Send only {coin} on {network}. Other tokens or networks are lost."], /پولتان از بین می‌رود/);
-  // "you can lose money" is not "you may make a loss"
-  assert.match(fa["Results aren't guaranteed. You can lose money."], /پولتان را از دست بدهید/);
+});
+
+/** Every screen and shared component, as lib/i18n-coverage.test.ts lists them. */
+const SCREENS_TSX = () => ["app", "components"].flatMap((d) => (readdirSync(d, { recursive: true }) as string[]).filter((f) => f.endsWith(".tsx")).map((f) => `${d}/${f}`));
+
+test("each section has one name: TradeXai balance and Aster", () => {
+  assert.equal(fa["TradeXai balance"], "موجودی TradeXai");
+  assert.equal(fa["Aster"], "Aster");
+  assert.equal(fa["Aster history"], "تاریخچهٔ Aster");
+  assert.ok(!("Aster exchange" in fa) && !("TradeXai account" in fa));
+  const left = SCREENS_TSX().filter((f) => /"Aster exchange|"TradeXai account"/.test(readFileSync(f, "utf8")));
+  assert.deepEqual(left, []);
+});
+
+test("Persian joins figures with the comma, not a middle dot the font draws as a zero", () => {
+  assert.equal(fa["Closed {closed} · open {open}"], "بسته {closed}، باز {open}");
+  assert.equal(fa["{n} closed trades: {wins} in profit · {losses} in loss"], "{n} ترید بسته: {wins} سود، {losses} ضرر");
+});
+
+test("the agent card's closed P&L and ROI are separate placeholders, so each isolates itself in RTL", () => {
+  assert.equal(fa["Closed {closed} ({roi}) · open {open}"], "بسته {closed} ({roi})، باز {open}");
+});
+
+test("a single closed trade reads in the singular", () => {
+  assert.equal(fa["{n} closed trade: {wins} in profit · {losses} in loss"], "{n} ترید بسته: {wins} سود، {losses} ضرر");
 });

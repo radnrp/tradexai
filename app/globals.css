@@ -113,8 +113,14 @@
   bottom: calc(65px + max(env(safe-area-inset-bottom), var(--tg-safe-area-inset-bottom, 0px)));
 }
 
-* {
-  border-color: var(--color-border);
+/* In the base layer, so border-primary, border-current and the other colour utilities win over it. Unlayered, it beat them all:
+   selected cards, radio rings and spinners all came out grey. */
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--color-border);
+  }
 }
 /* Persian text: Dana, with Inter for what it lacks (· — → ✓). No letter-spacing: it breaks the joins and dots (assets/Webfonts/letter-spacing.png). */
 [lang="fa"] {

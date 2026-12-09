@@ -66,6 +66,8 @@ export function ConfirmDialog({
   cancelLabel = t("Cancel"),
   busy,
   onConfirm,
+  confirmVariant = "danger",
+  look,
 }: {
   open: boolean;
   onClose: () => void;
@@ -75,10 +77,14 @@ export function ConfirmDialog({
   cancelLabel?: string;
   busy?: boolean;
   onConfirm: () => void;
+  /** primary for a decision that isn't destructive, like paying for a plan. */
+  confirmVariant?: "danger" | "primary";
+  /** A page's own look for this dialog (PRO's glass and gold): extra classes and styles for the panel and the two buttons. */
+  look?: { panel?: string; panelStyle?: React.CSSProperties; confirm?: string; confirmStyle?: React.CSSProperties; cancel?: string };
 }) {
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !busy && onClose()}>
-      <DialogContent onInteractOutside={(e) => e.preventDefault()}>
+      <DialogContent onInteractOutside={(e) => e.preventDefault()} className={look?.panel} style={look?.panelStyle}>
         <div className="flex flex-col gap-2">
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription asChild>
@@ -86,10 +92,10 @@ export function ConfirmDialog({
           </DialogDescription>
         </div>
         <div className="mt-2 flex flex-col gap-2">
-          <Button variant="danger" size="lg" block loading={busy} onClick={onConfirm}>
+          <Button variant={confirmVariant} size="lg" block loading={busy} onClick={onConfirm} className={look?.confirm} style={look?.confirmStyle}>
             {confirmLabel}
           </Button>
-          <Button variant="secondary" size="lg" block disabled={busy} onClick={onClose}>
+          <Button variant="secondary" size="lg" block disabled={busy} onClick={onClose} className={look?.cancel}>
             {cancelLabel}
           </Button>
         </div>

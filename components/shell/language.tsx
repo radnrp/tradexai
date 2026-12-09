@@ -1,5 +1,6 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { localeSync } from "@/lib/api/session";
 import { setLang, type Lang } from "@/lib/i18n";
 import { decideLang, readSavedLang, saveLang } from "@/lib/i18n/resolve";
 import { tg, waitForTelegram } from "@/lib/telegram";
@@ -14,9 +15,10 @@ export function useLanguage() {
   return v;
 }
 
-// before the state update: the first render in a language reads t()
+// before the state update: the first render in a language reads t(). The server learns it too, for the bot's messages.
 function apply(lang: Lang) {
   setLang(lang);
+  localeSync.want(lang);
   document.documentElement.lang = lang;
   document.documentElement.dir = lang === "fa" ? "rtl" : "ltr";
 }

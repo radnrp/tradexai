@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { Award01Icon, ChartDownIcon, ChartUpIcon, ThumbsDownIcon } from "@hugeicons/core-free-icons";
 import type { Range, Statement } from "@/lib/api/types";
 import { fmtDateTime } from "@/lib/format";
+import { fmt } from "@/lib/money";
 import { actualNet } from "@/lib/personal-pnl";
 import { useTrader } from "@/lib/queries";
 import { statementFigure } from "@/lib/trader";
@@ -56,6 +57,10 @@ export function Overview({ s, range, agent }: { s: Statement; range: Range; agen
           )}
         </div>
         <p className="mt-1 text-caption text-white/60">{t("Trades closed in this period, after fees and funding")}</p>
+        {/* TradeXai PRO (guide §5): Aster trades are in the figure above; one line says how much, never a section of its own */}
+        {s.venues && (
+          <p className="mt-1 text-caption text-white/80 tabular-nums">{t("Of this, {amount} USDT is from PRO", { amount: fmt(s.venues.aster.realizedNet, 2, { sign: true }) })}</p>
+        )}
         <div className="mt-4 grid grid-cols-2 gap-3 border-t border-white/10 pt-4">
           <div>
             {figure && (

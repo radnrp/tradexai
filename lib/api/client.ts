@@ -8,21 +8,46 @@ const qs = (p: Record<string, string | number | undefined | null>) => {
   return out ? `?${out}` : "";
 };
 
+// Dev-only Aster preview: fake answers from lib/aster-preview.ts instead of the server, so the Aster screens can be seen while the
+// server's mode is off. Two locks: `next dev` and NEXT_PUBLIC_ASTER_PREVIEW=1. The condition is written out at the import on purpose:
+// the bundler evaluates it there, so a production build never even emits the fake module (a constant held elsewhere isn't enough).
+type AsterPreview = typeof import("@/lib/aster-preview");
+function aster<R>(real: () => Promise<R>, fake: (p: AsterPreview) => Promise<R>): Promise<R> {
+  if (process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_ASTER_PREVIEW === "1") return import("@/lib/aster-preview").then(fake);
+  return real();
+}
+
 export const API = {
   me: () => api<T.User>("/auth/me"),
+  /** The language for the bot's messages to this user: "fa" or "en" only. */
+  setLocale: (locale: "en" | "fa") => api<{ locale: "en" | "fa" }>("/auth/me/locale", { method: "PATCH", body: { locale } }),
   health: () => api<T.Health>("/health"),
 
   trader: () => api<T.Trader>("/trader"),
+  /** The same account with `performance` for one range (UTC); the rest of the answer is the same as trader(). */
+  traderRange: (range: T.PerformanceRange) => api<T.Trader>(`/trader${qs({ range })}`),
   /** "latest" only returns the current cursor, so old profits aren't replayed. */
   traderEvents: (after: string) => api<T.TraderEventsPage>(`/trader/events${qs({ after })}`),
   /** Send only the keys being changed; unknown keys are rejected. */
   patchPreferences: (body: T.TraderPreferences) => api<{ ok: true }>("/trader/preferences", { method: "PATCH", body }),
+  /**
+   * The user's pause of new entries (contract 2026-11-12). No body and no Idempotency-Key: repeating one changes nothing, and each
+   * answers with the new state, so Home doesn't need rereading for it. 400 AGENT_NOT_READY while the account is being prepared.
+   */
+  agentControl: () => api<T.AgentControl>("/trader/agent-control"),
+  pauseAgent: () => api<T.AgentControl>("/trader/pause", { method: "POST" }),
+  resumeAgent: () => api<T.AgentControl>("/trader/resume", { method: "POST" }),
   calculator: (amount: string, range: string) => api<T.Calculator>(`/trader/calculator${qs({ amount, range })}`),
   /** Checks a notification link's start param after sign-in; the param goes URL-encoded, initData is never touched. */
   notificationContext: (startParam: string) => api<T.NotificationContext>(`/notifications/context${qs({ startParam })}`),
 
   /** One real tap on a "fund XENO" call to action; a retry sends the same eventId. Nothing personal goes in the body. */
   analyticsEvent: (body: { eventId: string; event: "fund_xeno_clicked" }) => api<{ accepted: true }>("/analytics/events", { method: "POST", body }),
+
+  /** Read once per session on Home: the deposit tutorial for a new account from a campaign link, or null. */
+  campaignTutorial: () => api<T.CampaignTutorial>("/analytics/campaign-tutorial"),
+  /** Safe to send again: the server counts each once per account and campaign. The campaign isn't sent, the server knows it. */
+  campaignTutorialEvent: (event: "shown" | "clicked") => api<{ accepted: boolean }>("/analytics/campaign-tutorial/events", { method: "POST", body: { event } }),
 
   /**
    * Verified community activity, newest first: settled profits, credited deposits, approved reviews and withdrawals (confirmed
@@ -84,4 +109,30 @@ export const API = {
   resendOtp: (id: string) => api<T.Withdrawal>(`/withdrawals/${encodeURIComponent(id)}/resend`, { method: "POST" }),
   confirmOtp: (id: string, code: string) =>
     api<T.Withdrawal>(`/withdrawals/${encodeURIComponent(id)}/confirm`, { method: "POST", body: { code } }),
+
+  // Aster mode (guide 2026-11-19). Every route is 404 while the mode is off; decide on the error's `code`, never its message.
+  asterStatus: (signal?: AbortSignal) => aster(() => api<T.AsterStatus>("/aster/status", { signal }), (p) => p.status()),
+  /** Prices and the list are set by the admin: never fixed in the app. */
+  asterPlans: () => aster(() => api<{ items: T.AsterPlan[] }>("/aster/plans"), (p) => p.plans()),
+  /** A fresh key per tap; a retry of an uncertain answer sends the same key, so a plan is never bought twice. */
+  asterSubscribe: (planId: string, key: string) =>
+    aster(() => api<{ subscription: T.AsterSubscription }>("/aster/subscriptions", { method: "POST", body: { planId }, key }), (p) => p.subscribe(planId)),
+  /** The address the user signs in to Aster with; the signature itself creates the Aster account. Valid for 10 minutes. */
+  asterPrepare: (wallet: string) =>
+    aster(() => api<{ typedData: T.AsterTypedData }>("/aster/connect/prepare", { method: "POST", body: { wallet } }), (p) => p.prepare(wallet)),
+  /** Answers with the status, normally `approving`; Aster turning it down is status `error` with its text, not an HTTP error. */
+  asterComplete: (signature: string) => aster(() => api<T.AsterStatus>("/aster/connect/complete", { method: "POST", body: { signature } }), (p) => p.complete()),
+  /** Stops at once and forgets the key. revokeTypedData is display only: there's no endpoint to send it to. */
+  asterDisconnect: () => aster(() => api<{ revokeTypedData: T.AsterTypedData | null }>("/aster/disconnect", { method: "POST" }), (p) => p.disconnect()),
+  /** Both safe to repeat; only new entries stop, open positions are still managed. */
+  asterPause: () => aster(() => api<{ paused: boolean }>("/aster/pause", { method: "POST" }), (p) => p.setPaused(true)),
+  asterResume: () => aster(() => api<{ paused: boolean }>("/aster/resume", { method: "POST" }), (p) => p.setPaused(false)),
+  /** Newest first; limit up to 100, page from 1. `open` includes positions still opening or closing. */
+  asterPositions: (q: { status?: "open" | "closed"; page?: number; limit?: number }) =>
+    aster(() => api<T.AsterPage<T.AsterPosition>>(`/aster/positions${qs({ status: q.status, page: q.page ?? 1, limit: q.limit ?? 20 })}`), (p) => p.positions(q)),
+  asterActivity: (page = 1, limit = 20) => aster(() => api<T.AsterPage<T.AsterActivityItem>>(`/aster/activity${qs({ page, limit })}`), (p) => p.activity(page, limit)),
+  asterPerformance: (range: T.AsterRange) => aster(() => api<T.AsterPerformance>(`/aster/performance${qs({ range })}`), (p) => p.performance(range)),
+  /** TradeXai PRO risk tiers; the choice applies to new entries only and works before the wallet is connected. */
+  asterRiskTiers: () => api<T.RiskTiers>("/aster/risk-tiers"),
+  asterSetRiskTier: (tier: T.RiskTierName) => api<{ riskTier: T.RiskTierName }>("/aster/risk-tier", { method: "PUT", body: { tier } }),
 };

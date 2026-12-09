@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setLang } from "./i18n/index.ts";
-import { ctaCopy, dedupeFeed, feedKey, feedRows, onboardingStep, positionRoi, realFundingNeed, realFundingNote, roiText, setupTrack, supportHref, tickerLine, traderState, tradingSource, trialCard, trialGuide, trialProfitFundingText, trialProfitLock, trialProfitText, statementFigure, trialTitle, withdrawActivation, withdrawalBlock, withdrawalErrorText, withdrawalState } from "./trader.ts";
+import { ctaCopy, pauseConfirmText, resumedNote, systemPauseText, trialProfitLockedError, dedupeFeed, feedKey, feedRows, onboardingStep, positionRoi, realFundingNeed, realFundingNote, roiText, setupTrack, supportHref, tickerLine, traderState, tradingSource, trialCard, trialGuide, trialProfitFundingText, trialProfitLock, trialProfitText, statementFigure, trialTitle, withdrawActivation, withdrawalBlock, withdrawalErrorText, withdrawalState } from "./trader.ts";
 
 const base = {
   status: "active",
@@ -48,8 +48,12 @@ test("withdrawal block reasons", () => {
   assert.match(withdrawalBlock({ ...ok, withdrawalAvailable: false })!, /unavailable/);
   // the trial-profit lock says what's missing, from the server's numbers
   const locked = { ...ok, withdrawalBlockedReason: "trial_profit_locked", withdrawalAvailable: false };
-  assert.equal(withdrawalBlock({ ...locked, trialProfitProtection: protection }), "Just 30 USDT more unlocks your trial profit, then it's yours to withdraw.");
+  assert.equal(withdrawalBlock({ ...locked, trialProfitProtection: protection }), "Just 30 USDT more, and your trial profit unlocks 7 days later.");
   assert.match(withdrawalBlock(locked)!, /trial profit/);
+  // the 7-day hold (contract 2026-11-12): when it ends, from the server's unlockAt
+  const hold = { ...ok, withdrawalBlockedReason: "trial_profit_hold", withdrawalAvailable: false };
+  assert.match(withdrawalBlock({ ...hold, trialProfitProtection: holding })!, /^Withdrawals open on .+, when your trial profit's 7-day hold ends\.$/);
+  assert.equal(withdrawalBlock(hold), "Your trial profit is in its 7-day hold. Withdrawals open when it ends.");
 });
 
 const protection = {
@@ -67,9 +71,19 @@ const protection = {
   basis: "settled_trial_entry_net_after_grant_loss_coverage_and_prior_outflows",
   activatedAt: "2026-10-30T11:59:04.260Z",
 };
+/** Deposits reached 50 three days ago: the profit is in its 7-day hold (contract 2026-11-12). */
+const holding = {
+  ...protection,
+  confirmedDeposits: "50.00000000",
+  depositRemaining: "0.00000000",
+  fundingConditionMet: true,
+  holding: true,
+  unlockAt: "2026-11-18T15:54:09.014Z",
+  holdDays: 7,
+};
 
 test("trial profit lock only while the rule is on, unmet and holding profit", () => {
-  assert.deepEqual(trialProfitLock(protection), { locked: "12.00000000", remaining: "30.00000000", minimum: "50.00000000", amount: "30" });
+  assert.deepEqual(trialProfitLock(protection), { locked: "12.00000000", remaining: "30.00000000", minimum: "50.00000000", amount: "30", days: 7, state: "needs_deposit", unlockAt: null });
   assert.equal(trialProfitLock({ ...protection, depositRemaining: "29.50000001" })?.amount, "29.51");
   assert.equal(trialProfitLock({ ...protection, enabled: false }), null);
   assert.equal(trialProfitLock({ ...protection, fundingConditionMet: true, lockedProfit: "0.00000000" }), null);
@@ -77,12 +91,44 @@ test("trial profit lock only while the rule is on, unmet and holding profit", ()
   assert.equal(trialProfitLock(null), null);
   assert.equal(trialProfitLock(undefined), null);
   // an invitation: the full amount before any deposit, what's left after one
-  assert.equal(trialProfitText(trialProfitLock(protection)), "Just 30 USDT more unlocks your trial profit, then it's yours to withdraw.");
-  assert.equal(
-    trialProfitText(trialProfitLock({ ...protection, depositRemaining: "50.00000000" })),
-    "Unlock your trial profit with a 50 USDT deposit, then it's yours to withdraw.",
-  );
+  assert.equal(trialProfitText(trialProfitLock(protection)), "Just 30 USDT more, and your trial profit unlocks 7 days later.");
+  assert.equal(trialProfitText(trialProfitLock({ ...protection, depositRemaining: "50.00000000" })), "Invest 50 USDT and your trial profit unlocks 7 days later.");
   assert.equal(trialProfitText(null), null);
+});
+
+test("the 7-day hold: deposits reached is not free; only withdrawalConditionMet frees the profit", () => {
+  const lock = trialProfitLock(holding);
+  assert.equal(lock?.state, "holding");
+  assert.equal(lock?.unlockAt, "2026-11-18T15:54:09.014Z");
+  assert.equal(lock?.locked, "12.00000000");
+  assert.match(trialProfitText(lock)!, /^Your trial profit unlocks on .+, 7 days after your deposits reached 50 USDT\.$/);
+  assert.equal(trialProfitText(trialProfitLock({ ...holding, unlockAt: null })), "Your trial profit unlocks 7 days after your deposits reached 50 USDT.");
+  assert.match(trialProfitFundingText(lock)!, /^Unlocks on .+\. Another deposit doesn't bring it forward\.$/);
+  // released: the card goes, whatever fundingConditionMet says
+  assert.equal(trialProfitLock({ ...holding, holding: false, unlockAt: null, withdrawalConditionMet: true, lockedProfit: "0.00000000" }), null);
+  assert.equal(trialProfitLock({ ...holding, withdrawalConditionMet: true }), null);
+  // losses during the hold can use it all up
+  assert.equal(trialProfitLock({ ...holding, lockedProfit: "0.00000000" }), null);
+  // an older answer without the hold fields: deposits reached meant free
+  assert.equal(trialProfitLock({ ...protection, fundingConditionMet: true }), null);
+  // the hold's length is the server's
+  assert.equal(trialProfitLock({ ...holding, holdDays: 10 })?.days, 10);
+  // activation is the deposit condition, met in the hold: the normal withdraw form, for what isn't held
+  assert.equal(withdrawActivation({ trialProfitProtection: holding }), null);
+  // Statement keeps showing the held profit through the hold
+  assert.deepEqual(statementFigure({ balances: { nonTrialEquity: "62.00000000" }, trialProfitProtection: holding }), { label: "Trial profit", value: "12.00000000", profit: true });
+});
+
+test("TRIAL_PROFIT_LOCKED reads its details, not its message", () => {
+  const held = trialProfitLockedError({ ...holding, withdrawable: "4.50000000" });
+  assert.equal(held.title, "Your trial profit is on hold");
+  assert.match(held.text!, /^Your trial profit unlocks on .+, 7 days after your deposits reached 50 USDT\. Until then you can withdraw up to 4\.50 USDT\.$/);
+  assert.equal(held.fund, null);
+  const waiting = trialProfitLockedError(protection);
+  assert.equal(waiting.title, "Your trial profit is waiting");
+  assert.equal(waiting.text, "Just 30 USDT more, and your trial profit unlocks 7 days later.");
+  assert.equal(waiting.fund, "30");
+  assert.equal(trialProfitLockedError(null).text, null);
 });
 
 test("server messages become plain words; unknown ones pass through", () => {
@@ -149,10 +195,10 @@ test("ROI reads as a signed percentage, never rescaled; unknown stays a dash", (
 
 test("what XENO trades: the agent's real state first, then where its capital comes from", () => {
   const src = (sourceMode: Parameters<typeof tradingSource>[0]["balances"]["sourceMode"], over = {}) => tradingSource({ ...base, ...over, balances: { sourceMode } });
-  assert.equal(src("trial"), "XENO is trading on your free trial");
-  assert.equal(src("trial_with_profits"), "XENO is trading on your free trial");
-  assert.equal(src("mixed"), "XENO is trading your funds");
-  assert.equal(src("real"), "XENO is trading your real funds");
+  assert.equal(src("trial"), "XENO is trading on trial");
+  assert.equal(src("trial_with_profits"), "XENO is trading on trial");
+  assert.equal(src("mixed"), "XENO is trading");
+  assert.equal(src("real"), "XENO is trading");
   assert.equal(src("empty"), "Add funds to continue trading");
   assert.equal(src("unavailable"), "Updating your trading balance");
   // never "is trading" while it can't
@@ -161,8 +207,8 @@ test("what XENO trades: the agent's real state first, then where its capital com
   assert.equal(src("mixed", { migrationState: "draining" }), "Settling your previous trades");
   // the grant can run out before the trial does: what's left is still no deposit, so never "real funds"
   const on = (status: string) => ({ trial: { status, confirmedDeposits: "0.00000000", minimumRealDeposit: "50.00000000" } });
-  assert.equal(src("real", on("active")), "XENO is trading on your free trial");
-  assert.equal(src("real", on("converted")), "XENO is trading your real funds");
+  assert.equal(src("real", on("active")), "XENO is trading on trial");
+  assert.equal(src("real", on("converted")), "XENO is trading");
   // ready: no entry yet, so no claim that trading has started
   assert.equal(src("trial", on("ready")), "XENO is looking for its first trade");
 });
@@ -254,7 +300,7 @@ test("trialCard per status", () => {
     counter: used("50 / 50"),
     pct: 100,
     // the amount is said before the button, which stays one line on any phone
-    note: "Deposit 50 USDT to keep XENO trading.",
+    note: "Invest 50 USDT to keep XENO trading.",
     cta: { button: "Continue with real funds", amount: "50" },
   });
   assert.equal(trialCard({ ...trial, status: "converted", confirmedDeposits: "60.00000000", realFundingReady: true }, other), null);
@@ -297,17 +343,17 @@ test("trialCard: a small deposit needs topping up to 50", () => {
     counter: { value: "10 / 50", label: "USDT deposited" },
     pct: 20,
     note: "XENO waits until your deposits reach 50 USDT.",
-    cta: { button: "Deposit 40 USDT", amount: "40" },
+    cta: { button: "Invest 40 USDT", amount: "40" },
   });
 });
 
 test("a new withdrawal asks for activation until real deposits reach the minimum, whatever else the account holds", () => {
   const fresh = { ...protection, confirmedDeposits: "0.00000000", depositRemaining: "50.00000000", lockedProfit: "0.00000000" };
   // the amounts are the server's
-  assert.deepEqual(withdrawActivation({ trialProfitProtection: fresh }), { amount: "50", step: "To activate, you need to deposit at least 50 USDT." });
+  assert.deepEqual(withdrawActivation({ trialProfitProtection: fresh }), { amount: "50", step: "To activate, you need to invest at least 50 USDT." });
   assert.equal(withdrawActivation({ trialProfitProtection: { ...fresh, minimumDeposit: "75.00000000", depositRemaining: "75.00000000" } })?.amount, "75");
   // part of the way there says what's left
-  assert.deepEqual(withdrawActivation({ trialProfitProtection: protection }), { amount: "30", step: "To activate, you need to deposit at least 30 USDT more." });
+  assert.deepEqual(withdrawActivation({ trialProfitProtection: protection }), { amount: "30", step: "To activate, you need to invest at least 30 USDT more." });
   // reached, the rule is off, or the server doesn't say: the normal form
   assert.equal(withdrawActivation({ trialProfitProtection: { ...fresh, fundingConditionMet: true } }), null);
   assert.equal(withdrawActivation({ trialProfitProtection: { ...fresh, enabled: false } }), null);
@@ -331,19 +377,19 @@ test("Statement's figure: trial profit while it's held back, then the balance, n
 
 test("trial profit in Wallet: names what's still to deposit, added to nothing", () => {
   const lock = trialProfitLock({ enabled: true, fundingConditionMet: false, lockedProfit: "2.10000000", depositRemaining: "50.00000000", minimumDeposit: "50.00000000" });
-  assert.equal(trialProfitFundingText(lock), "Continue with real funds: deposit 50 USDT to meet the withdrawal requirement.");
+  assert.equal(trialProfitFundingText(lock), "Continue with real funds: invest 50 USDT. Your trial profit unlocks 7 days later.");
   const part = trialProfitLock({ enabled: true, fundingConditionMet: false, lockedProfit: "2.10000000", depositRemaining: "30.00000000", minimumDeposit: "50.00000000" });
-  assert.equal(trialProfitFundingText(part), "Continue with real funds: deposit 30 USDT more to meet the withdrawal requirement.");
+  assert.equal(trialProfitFundingText(part), "Continue with real funds: invest 30 USDT more. Your trial profit unlocks 7 days later.");
   assert.equal(trialProfitFundingText(null), null);
 });
 
 test("trial guide: the server's numbers, none made up without them, and always clear it isn't money", () => {
-  const g = trialGuide({ trial, trialProfitProtection: { ...protection, minimumDeposit: "75.00000000" } });
+  const g = trialGuide({ trial, trialProfitProtection: { ...protection, minimumDeposit: "75.00000000", holdDays: 7 } });
   assert.equal(g.headline, "50 free trades, not free money");
   assert.equal(g.steps[0].title, "XENO makes up to 50 trades");
   assert.match(g.steps[0].text, /Up to 10 new trades an hour, 3 open at once/);
   assert.match(g.steps[2].text, /deposits reach 50 USDT/);
-  assert.match(g.faqs.map((f) => f.a).join(" "), /real deposits reach 75 USDT/);
+  assert.match(g.faqs.map((f) => f.a).join(" "), /7 days after your real deposits reach 75 USDT/);
   assert.equal(trialGuide({ trial: { ...trial, limit: 20 } }).headline, "20 free trades, not free money");
 
   const none = trialGuide(null);
@@ -354,6 +400,8 @@ test("trial guide: the server's numbers, none made up without them, and always c
   // the rule is off: no condition is promised
   const off = trialGuide({ trial, trialProfitProtection: { ...protection, enabled: false } });
   assert.doesNotMatch(off.faqs.map((f) => f.a).join(" "), /real deposits reach/);
+  // an older answer without the hold's length: no number made up for it
+  assert.match(trialGuide({ trial, trialProfitProtection: protection }).faqs.map((f) => f.a).join(" "), /unlocks after a short hold/);
 });
 
 test("trial pauses: draining vs done, from trial.status", () => {
@@ -373,7 +421,7 @@ test("trial pauses: draining vs done, from trial.status", () => {
   const rf = traderState({ ...base, status: "paused", pauseReason: "real_funding_required", trial: { status: "converted", confirmedDeposits: "10.00000000", minimumRealDeposit: "50.00000000" } });
   assert.equal(rf.key, "real_funding");
   assert.equal(rf.title, "XENO Paused");
-  assert.equal(rf.body, "Add 40 USDT to start real trading");
+  assert.equal(rf.body, "Invest 40 USDT to start real trading");
   assert.equal(rf.cta, undefined);
   assert.equal(traderState({ ...base, status: "paused", pauseReason: "real_funding_required" }).body, "Add funds to start real trading");
   assert.equal(tradingSource({ ...base, status: "paused", pauseReason: "real_funding_required", balances: { sourceMode: "mixed" } }), "XENO Paused");
@@ -477,11 +525,11 @@ test("trialCard: an odd credit just under 50 never reads as reached", () => {
   const v = trialCard({ ...trial, status: "converted", confirmedDeposits: "49.99638471" }, { code: "continue_with_real_funds", reason: "real_funding_required" })!;
   assert.equal(v.counter.value, "49.99 / 50");
   assert.equal(v.pct, 99);
-  assert.equal(v.cta?.button, "Deposit 0.01 USDT");
+  assert.equal(v.cta?.button, "Invest 0.01 USDT");
   assert.equal(v.cta?.amount, "0.01");
   const ten = trialCard({ ...trial, status: "converted", confirmedDeposits: "9.99637000" }, { code: "continue_with_real_funds", reason: "real_funding_required" })!;
   assert.equal(ten.counter.value, "9.99 / 50");
-  assert.equal(ten.cta?.button, "Deposit 40.01 USDT");
+  assert.equal(ten.cta?.button, "Invest 40.01 USDT");
 });
 
 test("persian: the trial guide never reads as money received, and withdrawal errors name the grant", () => {
@@ -494,4 +542,52 @@ test("persian: the trial guide never reads as money received, and withdrawal err
   } finally {
     setLang("en");
   }
+});
+
+test("the user's pause (contract 2026-11-12): theirs first, a system pause as the reason underneath", () => {
+  const ctl = (userPaused: boolean, systemPaused = false, systemPauseReason: string | null = null) => ({ agentControl: { userPaused, systemPaused, systemPauseReason } });
+  // not paused, or an older answer without agentControl: as before
+  assert.equal(traderState({ ...base, ...ctl(false) }).key, "scanning");
+  assert.equal(traderState({ ...base, agentControl: null }).key, "scanning");
+  const mine = traderState({ ...base, ...ctl(true), quota: { ...base.quota, openPositions: 2 } });
+  assert.equal(mine.key, "user_paused");
+  assert.equal(mine.title, "Paused by you");
+  assert.equal(mine.mode, "paused");
+  assert.equal(mine.body, "No new trades. Open ones are still managed.");
+  // both: still "by you", with the system's reason, and its fix kept
+  const both = traderState({ ...base, status: "paused", pauseReason: "minimum_capital", ...ctl(true, true, "minimum_capital") });
+  assert.equal(both.title, "Paused by you");
+  assert.equal(both.body, "Needs at least 50 USDT to trade");
+  assert.equal(both.cta, "deposit");
+  // a reason this build doesn't know: the system state's own words
+  assert.equal(traderState({ ...base, status: "awaiting_engine", ...ctl(true, true, "awaiting_engine") }).body, "Setting up your agent");
+  // the migration still comes first
+  assert.equal(traderState({ ...base, migrationState: "draining", ...ctl(true) }).key, "migrating");
+  // the system pause alone is shown as before
+  assert.equal(traderState({ ...base, status: "paused", pauseReason: "risk_drawdown", ...ctl(false, true, "risk_drawdown") }).key, "risk");
+  // never "is trading" while paused by the user
+  assert.equal(tradingSource({ ...base, ...ctl(true), balances: { sourceMode: "real" } }), "Paused by you");
+});
+
+test("system pause reasons and the words around pausing", () => {
+  const t = { minimumCapital: "50.00000000", trial: { status: "converted", confirmedDeposits: "20.00000000", minimumRealDeposit: "50.00000000" } };
+  assert.equal(systemPauseText("trial_limit", t), "Your trial trades are used up. Deposit to continue.");
+  assert.equal(systemPauseText("real_funding_required", t), "Invest 30 USDT to start real trading");
+  assert.equal(systemPauseText("real_funding_required", { ...t, trial: null }), "Add funds to start real trading");
+  assert.equal(systemPauseText("minimum_capital", t), "Needs at least 50 USDT to trade");
+  assert.equal(systemPauseText("risk_drawdown", t), "Protective risk pause");
+  assert.equal(systemPauseText("migration", t), "Settling your previous trades");
+  assert.equal(systemPauseText("something_new", t), null);
+  assert.equal(systemPauseText(null, t), null);
+
+  assert.match(pauseConfirmText(2), /^XENO won't open new trades\. Your 2 open trades are still managed/);
+  assert.match(pauseConfirmText(1), /Your 1 open trade is still managed/);
+  assert.equal(pauseConfirmText(0), "XENO won't open new trades until you resume. You can resume any time.");
+
+  // resumed under a system pause: lifted, but nothing starts yet
+  const c = { userPaused: false, systemPaused: true, systemPauseReason: "trial_limit", entriesActive: false };
+  assert.equal(resumedNote(c, t), "Your pause is lifted. New trades start once this is resolved: Your trial trades are used up. Deposit to continue.");
+  assert.equal(resumedNote({ ...c, systemPauseReason: "xyz" }, t), "Your pause is lifted. New trades start once the system pause ends.");
+  assert.equal(resumedNote({ ...c, systemPaused: false, systemPauseReason: null, entriesActive: true }, t), null);
+  assert.equal(resumedNote({ ...c, userPaused: true }, t), null);
 });

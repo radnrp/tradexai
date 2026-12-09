@@ -1,14 +1,19 @@
 "use client";
+import { Fragment, useState } from "react";
 import Link from "next/link";
-import { Activity01Icon, ArrowRight01Icon, GiftIcon, HelpCircleIcon, Invoice03Icon, Robot01Icon, StarIcon, Wallet01Icon } from "@hugeicons/core-free-icons";
+import { Activity01Icon, ArrowRight01Icon, GiftIcon, HelpCircleIcon, Invoice03Icon, Robot01Icon, Share08Icon, StarIcon, Wallet01Icon } from "@hugeicons/core-free-icons";
 import { telegramUser } from "@/lib/api/session";
 import { getLang, t, type Key, type Lang } from "@/lib/i18n";
 import { useLanguage } from "@/components/shell/language";
 import { Segmented } from "@/components/ui/controls";
 import { useSession } from "@/components/shell/boot-gate";
 import { Wordmark } from "@/components/shell/logo";
+import { ShareSheet } from "@/components/share/share-sheet";
 import { Icon } from "@/components/ui/icon";
 import { Card, FlowHeader, Page, Row } from "@/components/ui/primitives";
+import { DOC_ICON } from "@/components/docs/doc-view";
+import { DOCS } from "@/lib/docs";
+import { AsterProfileLink } from "@/components/aster/aster-entry";
 
 const LINKS = [
   { href: "/agents", label: "Agent", icon: Robot01Icon },
@@ -24,6 +29,7 @@ export default function ProfilePage() {
   const { user } = useSession();
   const tgUser = telegramUser();
   const { choose } = useLanguage();
+  const [share, setShare] = useState(false);
 
   return (
     <Page nav={false}>
@@ -59,12 +65,39 @@ export default function ProfilePage() {
       </Card>
 
       <Card className="mt-3 p-1.5">
+        <button type="button" onClick={() => setShare(true)} className="flex min-h-14 w-full items-center gap-3 rounded-md px-2.5 py-2 text-start active:bg-surface-raised">
+          <span className="grid size-9 shrink-0 place-items-center rounded-full bg-primary/12 text-primary">
+            <Icon icon={Share08Icon} size={18} />
+          </span>
+          <span className="flex-1 text-body-sm font-medium">{t("Share my results")}</span>
+          <Icon icon={ArrowRight01Icon} size={18} className="rtl:-scale-x-100 text-muted-foreground" />
+        </button>
+      </Card>
+      <ShareSheet subject={{ kind: "account" }} open={share} onClose={() => setShare(false)} />
+
+      <Card className="mt-3 p-1.5">
         {LINKS.map(({ href, label, icon }) => (
-          <Link key={href} href={href} className="flex min-h-14 items-center gap-3 rounded-md px-2.5 py-2 active:bg-surface-raised">
+          <Fragment key={href}>
+            <Link href={href} className="flex min-h-14 items-center gap-3 rounded-md px-2.5 py-2 active:bg-surface-raised">
+              <span className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-raised">
+                <Icon icon={icon} size={18} />
+              </span>
+              <span className="flex-1 text-body-sm font-medium">{t(label)}</span>
+              <Icon icon={ArrowRight01Icon} size={18} className="rtl:-scale-x-100 text-muted-foreground" />
+            </Link>
+            {/* the exchange sits with the agent it belongs to */}
+            {href === "/agents" && <AsterProfileLink />}
+          </Fragment>
+        ))}
+      </Card>
+
+      <Card className="mt-3 p-1.5">
+        {DOCS.map((d) => (
+          <Link key={d.id} href={d.path} className="flex min-h-14 items-center gap-3 rounded-md px-2.5 py-2 active:bg-surface-raised">
             <span className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-raised">
-              <Icon icon={icon} size={18} />
+              <Icon icon={DOC_ICON[d.id]} size={18} />
             </span>
-            <span className="flex-1 text-body-sm font-medium">{t(label)}</span>
+            <span className="flex-1 text-body-sm font-medium">{t(d.label)}</span>
             <Icon icon={ArrowRight01Icon} size={18} className="rtl:-scale-x-100 text-muted-foreground" />
           </Link>
         ))}
