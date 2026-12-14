@@ -36,7 +36,7 @@ export function TrialProfitCard({ lock, fund, className = "" }: { lock: Lock; fu
         </div>
       </div>
       <p className="mt-2.5 text-caption text-muted-foreground tabular-nums">{trialProfitText(lock)}</p>
-      {hold && lock.unlockAt && <HoldCountdown unlockAt={lock.unlockAt} className="mt-1 text-label font-semibold text-info" />}
+      {lock.state === "holding" && lock.countdown && lock.unlockAt && <HoldCountdown unlockAt={lock.unlockAt} className="mt-1 text-label font-semibold text-info" />}
       {fund && !hold && (
         <Button
           size="lg"

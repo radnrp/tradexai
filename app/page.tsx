@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDown02Icon, ArrowRight01Icon, ArrowUp02Icon, CustomerSupportIcon, GiftIcon, Invoice03Icon, Notification03Icon } from "@hugeicons/core-free-icons";
@@ -30,6 +31,7 @@ import { CalculatorButton, CalculatorDialog } from "@/components/trader/calculat
 import { ShareButton } from "@/components/share/share-button";
 import { ProHero } from "@/components/aster/aster-entry";
 import { ProOfferBar, ProUpgradeCard } from "@/components/pro/pro-offer";
+import { ProOfferPopup } from "@/components/pro/pro-launch";
 import { ProBadge } from "@/components/pro/pro-bits";
 import { ProEndedCard } from "@/components/pro/pro-ended";
 import { DocLinks } from "@/components/docs/doc-links";
@@ -53,6 +55,7 @@ export default function Dashboard() {
   const [tour, setTour] = useState(false);
   // the welcome dialog goes first; once it led to the deposit sheet, the deposit tutorial waits for another open
   const [welcome, setWelcome] = useState<"pending" | "closed" | "deposit">("pending");
+  const router = useRouter();
   const t = trader.data;
   // a trade opening/closing, funding settling, the migration or the trial finishing moves the balance: reread the ledger from the server
   useLedgerSync(
@@ -109,6 +112,8 @@ export default function Dashboard() {
           <WelcomeDialog t={t} userId={user.id} onTutorial={() => setTour(true)} onDone={setWelcome} />
           <AgentTour open={tour} t={t} onClose={() => setTour(false)} />
           {welcome !== "deposit" && <CampaignTutorialDialog userId={user.id} enabled={after} blocked={welcome === "pending" || tour} />}
+          {/* PRO's launch offer, once a day, after the welcome, the tour and the tutorial (it never opens over another dialog) */}
+          <ProOfferPopup blocked={welcome === "pending" || tour} onOpenPro={(href) => router.push(href)} />
         </>
       )}
 

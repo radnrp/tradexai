@@ -4,6 +4,7 @@ import { shortPrice, type PlanView } from "@/lib/aster";
 import { t } from "@/lib/i18n";
 import { haptic } from "@/lib/telegram";
 import { Button } from "@/components/ui/button";
+import { planDiscount } from "@/lib/offer";
 import { Icon } from "@/components/ui/icon";
 import { GLASS, GOLD, goldText } from "@/components/pro/pro-showcase";
 
@@ -45,6 +46,8 @@ export function PlanCard({
   premium?: boolean;
 }) {
   const gold = premium && v.best;
+  // the launch offer (server's numbers only): the list price struck through, the price charged large, the percent in the corner
+  const off = planDiscount(v.plan);
   return (
     <div
       className={`relative rounded-xl p-4 transition-colors ${premium ? (gold ? "" : GLASS) : `border-2 ${checked ? tone.on : "border-transparent bg-surface"}`}`}
@@ -59,6 +62,11 @@ export function PlanCard({
         </span>
       )}
       {/* the total is the price, paid once; the monthly figure is only what it works out to, so a longer plan reads cheaper */}
+      {off && (
+        <span className="absolute -top-3 start-4 whitespace-nowrap rounded-full bg-destructive px-2.5 py-0.5 text-caption font-bold text-white">
+          {t("{pct}% off", { pct: off.percent })}
+        </span>
+      )}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className={`flex items-center gap-1.5 text-body font-semibold ${premium ? "text-white" : tone.text}`}>
@@ -68,6 +76,11 @@ export function PlanCard({
           {v.monthly && <div className="mt-1 text-label font-normal text-muted-foreground">{t("Works out to {amount} USDT a month", { amount: v.monthly })}</div>}
         </div>
         <div className="shrink-0 text-end">
+          {off && (
+            <div className="text-label tabular-nums text-muted-foreground line-through decoration-destructive/70" dir="ltr">
+              {shortPrice(off.listPrice)} USDT
+            </div>
+          )}
           <div className="text-h2 tabular-nums" dir="ltr">
             {shortPrice(v.plan.price)}
             <span className="ms-1 text-label font-medium text-muted-foreground">USDT</span>

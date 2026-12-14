@@ -1,7 +1,7 @@
 import type { AgentControl, Balances, CommunityItem, CtaCode, FeedType, OnboardingStepKey, Position, RecommendedCta, SourceMode, Trader, Trial, TrialProfitProtection, WithdrawalBlockedReason } from "./api/types";
 import { t as tr, type Key } from "./i18n/index.ts";
 import { serverText } from "./i18n/server-text.ts";
-import { fmtDateTime } from "./format.ts";
+import { fmtDateTime, fmtDateUtc } from "./format.ts";
 import type { Tone } from "./labels";
 import { ceilTo, cmp, div, floorTo, fmt, isAmount, ratio, sign, sub, trimZeros } from "./money.ts";
 
@@ -240,9 +240,11 @@ export function trialGuide(t: Pick<Trader, "trial" | "trialProfitProtection"> | 
         q: tr("What happens to trial profit?"),
         a: profit && !profit.enabled
           ? tr("It's added to your balance and follows the normal withdrawal rules.")
-          : profit?.holdDays
-            ? tr("It's added to your balance. You can withdraw it {days} days after your real deposits reach {unlock}. Other withdrawal rules still apply.", { unlock, days: profit.holdDays })
-            : tr("It's added to your balance. Once your real deposits reach {unlock}, it unlocks after a short hold. Other withdrawal rules still apply.", { unlock }),
+          : profit?.proLock
+            ? `${tr("It's added to your balance.")} ${proLockText(profit)}`
+            : profit?.holdDays
+              ? tr("It's added to your balance. You can withdraw it {days} days after your real deposits reach {unlock}. Other withdrawal rules still apply.", { unlock, days: profit.holdDays })
+              : tr("It's added to your balance. Once your real deposits reach {unlock}, it unlocks after a short hold. Other withdrawal rules still apply.", { unlock }),
       },
     ],
   };
@@ -287,6 +289,7 @@ export function withdrawalBlock(
   if (reason === "trial_profit_locked") return trialProfitText(trialProfitLock(t.trialProfitProtection)) ?? tr("A deposit unlocks your trial profit, then it's yours to withdraw.");
   if (reason === "trial_profit_hold") {
     const p = t.trialProfitProtection;
+    if (p?.proLock) return proLockText(p);
     const days = holdDays(p);
     return p?.unlockAt
       ? tr("Withdrawals open on {date}, when your trial profit's {days}-day hold ends.", { date: fmtDateTime(p.unlockAt), days })
@@ -299,23 +302,39 @@ export function withdrawalBlock(
 /** The hold after deposits reach the minimum, in days: the server's number, 7 when an older answer doesn't say. */
 export const holdDays = (p: Pick<TrialProfitProtection, "holdDays"> | null | undefined) => p?.holdDays ?? 7;
 
+type ProLocked = Pick<TrialProfitProtection, "proLock" | "fundingConditionMet" | "depositRemaining" | "unlockAt">;
+/**
+ * Why trial profit is locked while PRO runs (guide 2026-12-14), never the 7-day sentence, which would be untrue here. What's left
+ * after the plan ends is said too: the deposits still missing, or a hold that outlasts the plan. null when PRO isn't the reason.
+ */
+export function proLockText(p: ProLocked | null | undefined): string | null {
+  if (!p?.proLock) return null;
+  const { until } = p.proLock;
+  const locked = tr("Your trial profit is locked until your PRO subscription ends ({until}).", { until: fmtDateUtc(until) });
+  if (!p.fundingConditionMet) return `${locked} ${tr("To withdraw it after that, you still need to invest {amount} USDT.", { amount: trimZeros(ceilTo(p.depositRemaining, 2)) })}`;
+  if (p.unlockAt && Date.parse(p.unlockAt) > Date.parse(until)) return `${locked} ${tr("After that, it can be withdrawn from {date}.", { date: fmtDateTime(p.unlockAt) })}`;
+  return locked;
+}
+
 /**
  * Trial profit that can't be withdrawn yet, or null when there's nothing to say: the rule is off, the profit is free
  * (`withdrawalConditionMet`, the only field that says so) or none is held. Two steps (contract 2026-11-12): `needs_deposit` until
- * real deposits reach the minimum, then `holding` for 7 days until `unlockAt`, when a deposit no longer changes anything.
+ * real deposits reach the minimum, then `holding` for 7 days until `unlockAt`, when a deposit no longer changes anything. PRO holds
+ * it too, until the plan ends: `pro` is that reason in words, and `countdown` is off when the end date alone won't free it.
  * Amounts are the server's; the app never works them out.
  */
 export function trialProfitLock(
   p:
     | (Pick<TrialProfitProtection, "enabled" | "fundingConditionMet" | "lockedProfit" | "depositRemaining" | "minimumDeposit"> &
-        Partial<Pick<TrialProfitProtection, "withdrawalConditionMet" | "holding" | "unlockAt" | "holdDays">>)
+        Partial<Pick<TrialProfitProtection, "withdrawalConditionMet" | "holding" | "unlockAt" | "holdDays" | "proLock">>)
     | null
     | undefined,
 ) {
   if (!p?.enabled || p.withdrawalConditionMet || !(sign(p.lockedProfit) > 0)) return null;
   // amount: what to prefill in the deposit form, rounded up to the cent so it really reaches the minimum
   const base = { locked: p.lockedProfit, remaining: p.depositRemaining, minimum: p.minimumDeposit, amount: trimZeros(ceilTo(p.depositRemaining, 2)), days: holdDays(p) };
-  if (p.holding) return { ...base, state: "holding" as const, unlockAt: p.unlockAt ?? null };
+  if (p.holding || p.proLock)
+    return { ...base, state: "holding" as const, unlockAt: p.unlockAt ?? null, pro: proLockText(p), countdown: !!p.unlockAt && (!p.proLock || p.fundingConditionMet) };
   // deposits reached without a hold: an older answer, where that meant free
   if (p.fundingConditionMet) return null;
   return { ...base, state: "needs_deposit" as const, unlockAt: null };
@@ -323,29 +342,33 @@ export function trialProfitLock(
 
 /**
  * An invitation, never a demand: "Deposit 50 USDT and your trial profit unlocks 7 days later.", or "Just 30 USDT more…" once some
- * has been deposited, with the amount the deposit form opens with; in the hold, the date it unlocks.
+ * has been deposited, with the amount the deposit form opens with; in the hold, the date it unlocks; under PRO, the plan's end.
  */
 export const trialProfitText = (l: ReturnType<typeof trialProfitLock>) =>
   l &&
   (l.state === "holding"
-    ? l.unlockAt
-      ? tr("Your trial profit unlocks on {date}, {days} days after your deposits reached {min} USDT.", { date: fmtDateTime(l.unlockAt), days: l.days, min: fmt(l.minimum, 0) })
-      : tr("Your trial profit unlocks {days} days after your deposits reached {min} USDT.", { days: l.days, min: fmt(l.minimum, 0) })
+    ? l.pro
+      ? l.pro
+      : l.unlockAt
+        ? tr("Your trial profit unlocks on {date}, {days} days after your deposits reached {min} USDT.", { date: fmtDateTime(l.unlockAt), days: l.days, min: fmt(l.minimum, 0) })
+        : tr("Your trial profit unlocks {days} days after your deposits reached {min} USDT.", { days: l.days, min: fmt(l.minimum, 0) })
     : cmp(l.remaining, l.minimum) < 0
       ? tr("Just {amount} USDT more, and your trial profit unlocks {days} days later.", { amount: l.amount, days: l.days })
       : tr("Invest {amount} USDT and your trial profit unlocks {days} days later.", { amount: l.amount, days: l.days }));
 
 /**
  * POST /withdrawals' TRIAL_PROFIT_LOCKED, from its `details` (never its message): in the hold, when it unlocks and what can leave
- * until then; before it, what's left to deposit, with the amount for the deposit form.
+ * until then; under PRO, the plan's end instead; before either, what's left to deposit, with the amount for the deposit form.
  */
 export function trialProfitLockedError(d: (Parameters<typeof trialProfitLock>[0] & { withdrawable?: string | null }) | null | undefined) {
-  if (d?.holding) {
+  if (d?.holding || d?.proLock) {
     const date = d.unlockAt ? fmtDateTime(d.unlockAt) : null;
     const until = d.withdrawable != null ? tr("Until then you can withdraw up to {amount} USDT.", { amount: fmt(d.withdrawable) }) : "";
-    const when = date
-      ? tr("Your trial profit unlocks on {date}, {days} days after your deposits reached {min} USDT.", { date, days: holdDays(d), min: fmt(d.minimumDeposit, 0) })
-      : tr("Your trial profit unlocks {days} days after your deposits reached {min} USDT.", { days: holdDays(d), min: fmt(d.minimumDeposit, 0) });
+    const when = d.proLock
+      ? proLockText(d)!
+      : date
+        ? tr("Your trial profit unlocks on {date}, {days} days after your deposits reached {min} USDT.", { date, days: holdDays(d), min: fmt(d.minimumDeposit, 0) })
+        : tr("Your trial profit unlocks {days} days after your deposits reached {min} USDT.", { days: holdDays(d), min: fmt(d.minimumDeposit, 0) });
     return { title: tr("Your trial profit is on hold"), text: until ? `${when} ${until}` : when, fund: null };
   }
   const lock = trialProfitLock(d);
@@ -377,13 +400,15 @@ export function withdrawActivation(t: { trialProfitProtection?: TrialProfitProte
   return { amount, step: cmp(p.depositRemaining, p.minimumDeposit) < 0 ? tr("To activate, you need to invest at least {amount} USDT more.", { amount }) : tr("To activate, you need to invest at least {amount} USDT.", { amount }) };
 }
 
-/** The same condition under Wallet's trial profit row, with what's still to deposit in it; in the hold, the date it unlocks. */
+/** The same condition under Wallet's trial profit row, with what's still to deposit in it; in the hold, the date it unlocks; under PRO, the plan's end. */
 export const trialProfitFundingText = (l: ReturnType<typeof trialProfitLock>) =>
   l &&
   (l.state === "holding"
-    ? l.unlockAt
-      ? tr("Unlocks on {date}. Another deposit doesn't bring it forward.", { date: fmtDateTime(l.unlockAt) })
-      : tr("Unlocks {days} days after your deposits reached {min} USDT.", { days: l.days, min: fmt(l.minimum, 0) })
+    ? l.pro
+      ? l.pro
+      : l.unlockAt
+        ? tr("Unlocks on {date}. Another deposit doesn't bring it forward.", { date: fmtDateTime(l.unlockAt) })
+        : tr("Unlocks {days} days after your deposits reached {min} USDT.", { days: l.days, min: fmt(l.minimum, 0) })
     : cmp(l.remaining, l.minimum) < 0
       ? tr("Continue with real funds: invest {amount} USDT more. Your trial profit unlocks {days} days later.", { amount: l.amount, days: l.days })
       : tr("Continue with real funds: invest {amount} USDT. Your trial profit unlocks {days} days later.", { amount: l.amount, days: l.days }));

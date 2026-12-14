@@ -9,6 +9,7 @@ import { t } from "@/lib/i18n";
 import { haptic } from "@/lib/telegram";
 import { Icon } from "@/components/ui/icon";
 import { GOLD, goldText } from "./pro-showcase";
+import { OfferCountdown, useLaunchOffer } from "./pro-launch";
 
 /** Only for a user who can upgrade: PRO on at the server, the normal view, and not just after a plan ended (its own card asks then). */
 function useCanUpgrade() {
@@ -32,7 +33,7 @@ export function ProOfferBar() {
       <Link
         href={PRO_PAGE}
         onClick={() => haptic.tap()}
-        className="relative flex h-12 items-center gap-2.5 overflow-hidden rounded-full pe-3 ps-4 transition-transform active:scale-[0.99]"
+        className="relative flex h-12 items-center gap-2 overflow-hidden rounded-full pe-2.5 ps-3 min-[360px]:gap-2.5 min-[360px]:pe-3 min-[360px]:ps-4 transition-transform active:scale-[0.99]"
         style={{
           background: "linear-gradient(100deg, rgb(255 182 72 / 0.20) 0%, rgb(255 182 72 / 0.06) 55%, rgb(255 255 255 / 0.03) 100%), #17161a",
           backdropFilter: "blur(16px)",
@@ -50,14 +51,14 @@ export function ProOfferBar() {
           />
         )}
         <span className="relative inline-flex shrink-0 items-center gap-1 rounded-md bg-warning/15 px-1.5 py-0.5 text-caption font-bold uppercase tracking-wide text-warning">
-          <Icon icon={SparklesIcon} size={12} />
+          <Icon icon={SparklesIcon} size={12} className="hidden min-[360px]:block" />
           {t("Offer")}
         </span>
         <span className="relative min-w-0 flex-1 truncate text-label font-bold min-[360px]:text-body-sm" style={goldText}>
           TradeXai PRO
         </span>
         {/* small and see-through: gold words on a faint gold tint */}
-        <span className="relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-warning/10 px-3.5 text-caption font-semibold text-warning">
+        <span className="relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-warning/10 px-3 text-caption min-[360px]:px-3.5 font-semibold text-warning">
           {t("More info")}
           <Icon icon={ArrowRight02Icon} size={13} className="rtl:-scale-x-100" />
         </span>
@@ -72,6 +73,7 @@ export function ProOfferBar() {
  */
 export function ProUpgradeCard({ className = "" }: { className?: string }) {
   const reduce = useReducedMotion();
+  const o = useLaunchOffer();
   if (!useCanUpgrade()) return null;
   return (
     <Link
@@ -99,7 +101,15 @@ export function ProUpgradeCard({ className = "" }: { className?: string }) {
         <span className="block text-body font-bold" style={goldText}>
           {t("Upgrade to PRO")}
         </span>
-        <span className="mt-0.5 line-clamp-2 block text-label text-white/70">{t("Your own exchange. 100% of the profit.")}</span>
+        {o ? (
+          // the launch offer: the biggest discount and the time left (guide §3)
+          <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="rounded-full bg-destructive px-2 py-0.5 text-caption font-bold text-white">{t("Up to {pct}% off", { pct: o.offer.maxDiscountPercent })}</span>
+            <OfferCountdown ms={o.remaining} className="text-caption text-white/75" />
+          </span>
+        ) : (
+          <span className="mt-0.5 line-clamp-2 block text-label text-white/70">{t("Your own exchange. 100% of the profit.")}</span>
+        )}
       </span>
       <Icon icon={ArrowRight01Icon} size={20} className="relative shrink-0 text-warning rtl:-scale-x-100" />
     </Link>

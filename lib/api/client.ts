@@ -113,10 +113,15 @@ export const API = {
   // Aster mode (guide 2026-11-19). Every route is 404 while the mode is off; decide on the error's `code`, never its message.
   asterStatus: (signal?: AbortSignal) => aster(() => api<T.AsterStatus>("/aster/status", { signal }), (p) => p.status()),
   /** Prices and the list are set by the admin: never fixed in the app. */
-  asterPlans: () => aster(() => api<{ items: T.AsterPlan[] }>("/aster/plans"), (p) => p.plans()),
+  asterPlans: () => aster(() => api<T.AsterPlans>("/aster/plans"), (p) => p.plans()),
   /** A fresh key per tap; a retry of an uncertain answer sends the same key, so a plan is never bought twice. */
-  asterSubscribe: (planId: string, key: string) =>
-    aster(() => api<{ subscription: T.AsterSubscription }>("/aster/subscriptions", { method: "POST", body: { planId }, key }), (p) => p.subscribe(planId)),
+  /** expectedPrice: the price on screen; if an offer ended in between, the server charges nothing and answers ASTER_PRICE_CHANGED. */
+  asterSubscribe: (planId: string, key: string, expectedPrice?: string) =>
+    // trialProfitLock: the trial profit this purchase locked, the final amount (guide 2026-12-14)
+    aster<{ subscription: T.AsterSubscription; trialProfitLock?: T.ProfitLock | null }>(
+      () => api("/aster/subscriptions", { method: "POST", body: expectedPrice ? { planId, expectedPrice } : { planId }, key }),
+      (p) => p.subscribe(planId),
+    ),
   /** The address the user signs in to Aster with; the signature itself creates the Aster account. Valid for 10 minutes. */
   asterPrepare: (wallet: string) =>
     aster(() => api<{ typedData: T.AsterTypedData }>("/aster/connect/prepare", { method: "POST", body: { wallet } }), (p) => p.prepare(wallet)),

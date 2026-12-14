@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setLang } from "./i18n/index.ts";
-import { ctaCopy, pauseConfirmText, resumedNote, systemPauseText, trialProfitLockedError, dedupeFeed, feedKey, feedRows, onboardingStep, positionRoi, realFundingNeed, realFundingNote, roiText, setupTrack, supportHref, tickerLine, traderState, tradingSource, trialCard, trialGuide, trialProfitFundingText, trialProfitLock, trialProfitText, statementFigure, trialTitle, withdrawActivation, withdrawalBlock, withdrawalErrorText, withdrawalState } from "./trader.ts";
+import { ctaCopy, proLockText, pauseConfirmText, resumedNote, systemPauseText, trialProfitLockedError, dedupeFeed, feedKey, feedRows, onboardingStep, positionRoi, realFundingNeed, realFundingNote, roiText, setupTrack, supportHref, tickerLine, traderState, tradingSource, trialCard, trialGuide, trialProfitFundingText, trialProfitLock, trialProfitText, statementFigure, trialTitle, withdrawActivation, withdrawalBlock, withdrawalErrorText, withdrawalState } from "./trader.ts";
 
 const base = {
   status: "active",
@@ -117,6 +117,42 @@ test("the 7-day hold: deposits reached is not free; only withdrawalConditionMet 
   assert.equal(withdrawActivation({ trialProfitProtection: holding }), null);
   // Statement keeps showing the held profit through the hold
   assert.deepEqual(statementFigure({ balances: { nonTrialEquity: "62.00000000" }, trialProfitProtection: holding }), { label: "Trial profit", value: "12.00000000", profit: true });
+});
+
+/** Bought PRO with deposits already at the minimum (guide 2026-12-14): held until the plan ends. */
+const proHeld = { ...holding, lockedProfit: "250.00000000", unlockAt: "2027-06-14T09:12:00.000Z", proLock: { amount: "250.00000000", until: "2027-06-14T09:12:00.000Z" } };
+const PRO_LOCKED = /^Your trial profit is locked until your PRO subscription ends \([^)]*2027[^)]*\)\./;
+
+test("PRO's lock: every text gives the plan's end, never the 7-day sentence", () => {
+  const lock = trialProfitLock(proHeld);
+  assert.equal(lock?.state, "holding");
+  const blocked = withdrawalBlock({ migrationState: "ready", withdrawalBlockedReason: "trial_profit_hold", withdrawalAvailable: false, trialProfitProtection: proHeld });
+  const error = trialProfitLockedError({ ...proHeld, withdrawable: "40.00000000" });
+  const faq = trialGuide({ trial: null, trialProfitProtection: { ...proHeld, trialPrincipalWithdrawable: false } }).faqs.map((f) => f.a).join(" ");
+  for (const text of [trialProfitText(lock), trialProfitFundingText(lock), blocked, error.text]) {
+    assert.match(text!, PRO_LOCKED);
+    assert.doesNotMatch(text!, /7 days|7-day|50 USDT|Another deposit/);
+  }
+  assert.match(error.text!, /Until then you can withdraw up to 40\.00 USDT\.$/);
+  assert.equal(error.fund, null);
+  assert.match(faq, /locked until your PRO subscription ends/);
+  assert.doesNotMatch(faq, /7 days after your real deposits/);
+  // its end frees it, so the countdown is true
+  assert.equal(lock?.state === "holding" && lock.countdown, true);
+});
+
+test("PRO's lock with deposits still short: the end of PRO alone doesn't free it, so no countdown says so", () => {
+  const short = { ...proHeld, fundingConditionMet: false, confirmedDeposits: "20.00000000", depositRemaining: "30.00000000" };
+  const lock = trialProfitLock(short);
+  assert.equal(lock?.state === "holding" && lock.countdown, false);
+  assert.match(trialProfitText(lock)!, PRO_LOCKED);
+  assert.match(trialProfitText(lock)!, /To withdraw it after that, you still need to invest 30 USDT\.$/);
+});
+
+test("PRO's lock: a deposit hold that outlasts the plan is said; no PRO lock leaves the old texts alone", () => {
+  assert.match(proLockText({ ...proHeld, unlockAt: "2027-06-18T09:12:00.000Z" })!, /After that, it can be withdrawn from .+\.$/);
+  assert.equal(proLockText({ ...proHeld, proLock: null }), null);
+  assert.match(trialProfitText(trialProfitLock({ ...holding, proLock: null }))!, /7 days after your deposits reached 50 USDT\.$/);
 });
 
 test("TRIAL_PROFIT_LOCKED reads its details, not its message", () => {

@@ -163,6 +163,19 @@ export interface ProInfo {
   connection: "none" | "pending" | "approving" | "connected" | "paused" | "revoked" | "error" | (string & {});
   /** "pro": the Agent tab is the PRO page and a PRO badge sits by the name; "normal": the in-app agent. */
   view: "pro" | "normal";
+  /** The launch offer running now, for a user who can buy (null for subscribers, while PRO is off, or with no offer). */
+  offer?: ProOffer | null;
+  /** The server's clock when it answered: the offer countdown is set by it, not by the phone's clock. */
+  serverTime?: string;
+}
+
+/** A PRO launch offer (guide 2026-12-09): a whole percent off per plan id, between startsAt and endsAt. Prices come from the server. */
+export interface ProOffer {
+  id: string;
+  startsAt: string;
+  endsAt: string;
+  discounts: Record<string, number>;
+  maxDiscountPercent: number;
 }
 
 /** GET /aster/risk-tiers. Percentages and backtest figures are strings ("0.20", "-9"). */
@@ -178,6 +191,12 @@ export interface RiskTiers {
     portfolioRiskPercent: string;
     backtest: { months: number; returnPct: string; maxDrawdownPct: string; worstMonthPct: string };
   }[];
+}
+
+/** Trial profit held by PRO: how much, and the end of the plan that holds it (ISO, UTC). */
+export interface ProfitLock {
+  amount: Dec;
+  until: string;
 }
 
 /**
@@ -206,6 +225,12 @@ export interface TrialProfitProtection {
   unlockAt?: string | null;
   /** The hold's length in days (7). */
   holdDays?: number;
+  /**
+   * Set while the lock's reason is PRO (guide 2026-12-14): buying or renewing it holds the trial profit until the plan ends. `holding`
+   * is true and `unlockAt` is never before `until`. Deposits may still be short of the minimum then (`fundingConditionMet` false), so
+   * the end of PRO alone doesn't free it. null otherwise; absent on older responses.
+   */
+  proLock?: ProfitLock | null;
   /** Settled trial profit this condition holds back; losses during the hold take from it; "0" once released. */
   lockedProfit: Dec;
   /** The trial profit is free: the one field that says so. */
@@ -1339,7 +1364,24 @@ export interface AsterStatus {
 export interface AsterPlan {
   id: string;
   months: number;
+  /** What a purchase charges now: the offer's price while one runs. */
   price: Dec;
+  /** The normal price; equal to price without a discount. Absent on older responses. */
+  listPrice?: Dec;
+  /** Whole percent off while an offer runs; null without one. */
+  discountPercent?: number | null;
+  /**
+   * The trial profit that buying (or renewing with) this very plan locks, and until when; "0" locks nothing. An upper bound while
+   * prices for open trades are missing: the purchase answers with the final amount. Absent on older responses.
+   */
+  trialProfitLock?: ProfitLock | null;
+}
+
+/** GET /aster/plans. offer is set for subscribers too (renewals get the discount). */
+export interface AsterPlans {
+  items: AsterPlan[];
+  offer?: ProOffer | null;
+  serverTime?: string;
 }
 
 export interface AsterSubscription {

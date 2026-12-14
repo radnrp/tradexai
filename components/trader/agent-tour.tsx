@@ -20,7 +20,7 @@ import { holdDays } from "@/lib/trader";
 import { API } from "@/lib/api/client";
 import { dirSign, t as tr } from "@/lib/i18n";
 import type { Trader } from "@/lib/api/types";
-import { fmtDateTime } from "@/lib/format";
+import { fmtDateTime, fmtDateUtc } from "@/lib/format";
 import { fmt } from "@/lib/money";
 import { qk } from "@/lib/queries";
 import { haptic } from "@/lib/telegram";
@@ -88,11 +88,13 @@ function slides(t: Facts): Slide[] {
         {
           icon: Coins01Icon,
           text:
-            profit?.enabled && !profit.withdrawalConditionMet && !profit.fundingConditionMet
-              ? tr("Trial profit can be withdrawn {days} days after your deposits reach {n} USDT", { days: holdDays(profit), n: fmt(profit.minimumDeposit, 0) })
-              : profit?.enabled && profit.holding && profit.unlockAt
-                ? tr("Trial profit can be withdrawn from {date}", { date: fmtDateTime(profit.unlockAt) })
-                : tr("Settled profit can be withdrawn"),
+            profit?.enabled && profit.proLock
+              ? tr("Trial profit is locked until PRO ends ({until})", { until: fmtDateUtc(profit.proLock.until) })
+              : profit?.enabled && !profit.withdrawalConditionMet && !profit.fundingConditionMet
+                ? tr("Trial profit can be withdrawn {days} days after your deposits reach {n} USDT", { days: holdDays(profit), n: fmt(profit.minimumDeposit, 0) })
+                : profit?.enabled && profit.holding && profit.unlockAt
+                  ? tr("Trial profit can be withdrawn from {date}", { date: fmtDateTime(profit.unlockAt) })
+                  : tr("Settled profit can be withdrawn"),
         },
       ],
     },

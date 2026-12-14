@@ -1,7 +1,7 @@
-import type { AsterActivityItem, AsterPlan, AsterPosition, AsterStatus, AsterTypedData } from "./api/types";
+import type { AsterActivityItem, AsterPlan, AsterPosition, AsterStatus, AsterTypedData, ProfitLock, TrialProfitProtection } from "./api/types";
 import { t, type Key } from "./i18n/index.ts";
 import { fmtDateUtc } from "./format.ts";
-import { add, cmp, div, fmt } from "./money.ts";
+import { add, ceilTo, cmp, div, fmt, sign, sub } from "./money.ts";
 
 // Aster mode (guide 2026-11-19, API c69286c): XENO trades on the user's own Aster futures account, after a subscription bought with
 // in-app money and one wallet signature. Everything here is decided from what the server sends; amounts stay decimal strings.
@@ -187,7 +187,8 @@ export function asterError(e: unknown, ctx: AsterErrorContext): AsterError | nul
   const status = httpStatus(e);
   const b = body(e);
   const code = str(b?.code);
-  if (status === 409 && ctx === "subscribe")
+  // a 409 on a purchase is a reused Idempotency-Key, except the offer's own price change (it has its code)
+  if (status === 409 && ctx === "subscribe" && code !== "ASTER_PRICE_CHANGED")
     return { code: "CONFLICT", title: t("Tap again to buy"), detail: t("That request was already used for another plan. Nothing was charged for this one.") };
   switch (code) {
     case "ASTER_INVALID_WALLET":
@@ -217,6 +218,9 @@ export function asterError(e: unknown, ctx: AsterErrorContext): AsterError | nul
     }
     case "ASTER_PLAN_UNAVAILABLE":
       return { code, title: t("This plan isn't available right now."), action: "reload_plans" };
+    // PRO offer (guide 2026-12-09): the offer ended between showing the price and paying; nothing was charged
+    case "ASTER_PRICE_CHANGED":
+      return { code, title: t("The offer has ended. Check the new price."), action: "reload_plans" };
     case "ASTER_NOT_CONNECTED":
       return { code, title: t("Connect your Aster account first."), action: "reconnect" };
   }
@@ -255,6 +259,27 @@ export function planViews(plans: readonly AsterPlan[]): PlanView[] {
     if (priced.filter((v) => cmp(v.monthly!, low.monthly!) === 0).length === 1) low.best = true;
   }
   return views;
+}
+
+/** The trial profit buying this plan locks (guide 2026-12-14), or null when it locks none: then nothing is said about it. */
+export const planProfitLock = (plan: Pick<AsterPlan, "trialProfitLock"> | null | undefined): ProfitLock | null =>
+  plan?.trialProfitLock && sign(plan.trialProfitLock.amount) > 0 ? plan.trialProfitLock : null;
+
+/**
+ * What's missing to pay `price` from the TradeXai balance, or null when it's enough as far as the app can tell (the server checks the
+ * rest: open trades, a profit share owed). Locked trial profit is in the balance but can't be spent, a renewal included. `locked`:
+ * the balance alone would have covered it, so the user is told why a deposit opens.
+ */
+export function planShortfall(
+  price: string,
+  balance: string | null,
+  profit: Pick<TrialProfitProtection, "enabled" | "withdrawalConditionMet" | "lockedProfit"> | null | undefined,
+): { amount: string; usable: string; locked: boolean } | null {
+  if (balance == null) return null;
+  const held = profit?.enabled && !profit.withdrawalConditionMet ? profit.lockedProfit : "0";
+  const usable = cmp(balance, held) > 0 ? sub(balance, held) : "0";
+  if (cmp(price, usable) <= 0) return null;
+  return { amount: ceilTo(sub(price, usable), 2), usable, locked: cmp(price, balance) <= 0 };
 }
 
 /** "100.00000000" → "100", "149.50000000" → "149.5": a price as a short label. */

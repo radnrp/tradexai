@@ -19,11 +19,11 @@ import {
 import { API } from "@/lib/api/client";
 import type { AsterStatus } from "@/lib/api/types";
 import { ApiError } from "@/lib/api/session";
-import { ASTER_TAB, asterError, daysLeft, planViews, shortPrice, type PlanView } from "@/lib/aster";
+import { ASTER_TAB, asterError, daysLeft, planProfitLock, planShortfall, planViews, shortPrice, type PlanView } from "@/lib/aster";
 import { fmtDateUtc } from "@/lib/format";
 import { t, type Key } from "@/lib/i18n";
 import { describeError } from "@/lib/labels";
-import { ceilTo, cmp, sub } from "@/lib/money";
+import { ceilTo, cmp, fmt, sub } from "@/lib/money";
 import { qk, useInvalidateLedger, useTrader } from "@/lib/queries";
 import { haptic } from "@/lib/telegram";
 import { usePendingAction } from "@/lib/use-pending-action";
@@ -34,6 +34,7 @@ import { Icon } from "@/components/ui/icon";
 import { Card, EmptyState, ErrorState, Notice, Pill, SectionTitle, Skeleton } from "@/components/ui/primitives";
 import { monthsLabel, PlanCard, toneFor } from "./aster-plan-option";
 import { BalanceRow } from "@/components/pro/pro-bits";
+import { ProfitLockNote } from "@/components/pro/profit-lock-note";
 
 type Problem = { title: string; detail?: string; deposit?: string };
 
@@ -98,7 +99,8 @@ export function AsterPlans({ s }: { s: AsterStatus }) {
   const openDeposit = useOpenDeposit();
   const plans = useQuery({ queryKey: qk.asterPlans, queryFn: API.asterPlans });
   // the user's TradeXai balance, which pays for the plan
-  const balance = useTrader().data?.balances.nonTrialEquity ?? null;
+  const trader = useTrader().data;
+  const balance = trader?.balances.nonTrialEquity ?? null;
   const { pending, run } = usePendingAction<{ planId: string }>("aster-subscribe");
   const [selected, setSelected] = useState<string | null>(() => {
     if (pending?.body.planId) return pending.body.planId;
@@ -115,16 +117,22 @@ export function AsterPlans({ s }: { s: AsterStatus }) {
   const views = plans.data ? planViews(plans.data.items) : [];
   // never chosen for the user: only the one opened from the hub, or a purchase still pending
   const chosen = views.find((v) => v.plan.id === selected) ?? null;
+  // the trial profit this plan locks (a renewal carries the lock on to the new end)
+  const lock = planProfitLock(chosen?.plan);
   const connected = s.connection && ["connected", "approving"].includes(s.connection.status);
 
   async function buy(v: PlanView) {
     setBusy(true);
     setProblem(null);
     try {
-      const r = await run({ planId: v.plan.id }, (b, key) => API.asterSubscribe(b.planId, key));
+      const r = await run({ planId: v.plan.id }, (b, key) => API.asterSubscribe(b.planId, key, v.plan.price));
       haptic.success();
       setConfirm(false);
-      toast.success(t("Plan active until {date}", { date: fmtDateUtc(r.subscription.expiresAt) }));
+      // the final locked amount is the purchase's own answer
+      const locked = planProfitLock(r);
+      toast.success(t("Plan active until {date}", { date: fmtDateUtc(r.subscription.expiresAt) }), {
+        description: locked ? t("{amount} USDT of your trial profit is locked until {until}.", { amount: fmt(locked.amount), until: fmtDateUtc(locked.until) }) : undefined,
+      });
       // the price left the in-app balance, and GET /trader now says pro.view "pro" (guide §4): read it before moving on, so the
       // app switches to PRO on arrival
       void invalidateLedger();
@@ -272,12 +280,19 @@ export function AsterPlans({ s }: { s: AsterStatus }) {
           disabled={!chosen}
           loading={busy}
           onClick={() => {
-            // not enough on the TradeXai balance: straight to a deposit of what's missing, never a purchase that's bound to fail
-            const short = chosen && balance != null && cmp(chosen.plan.price, balance) > 0 ? ceilTo(sub(chosen.plan.price, balance), 2) : null;
+            if (!chosen) return;
+            // not enough to spend on the TradeXai balance: straight to a deposit of what's missing, never a purchase that's bound to
+            // fail. Not for a purchase still unconfirmed: it may have gone through, and paying again is what settles it
+            const short = pending?.body.planId === chosen.plan.id ? null : planShortfall(chosen.plan.price, balance, trader?.trialProfitProtection);
             if (short) {
               haptic.tap();
-              openDeposit(undefined, short);
-            } else setConfirm(true);
+              if (short.locked) toast.info(t("Your usable balance is {spendable} USDT. This plan needs {price} USDT.", { spendable: fmt(short.usable), price: shortPrice(chosen.plan.price) }));
+              openDeposit(undefined, short.amount);
+              return;
+            }
+            // the trial profit it locks moves with trades: read it again for the confirm
+            void plans.refetch();
+            setConfirm(true);
           }}
         >
           {t("Pay")}
@@ -296,7 +311,15 @@ export function AsterPlans({ s }: { s: AsterStatus }) {
               {/* PRO's order (2026-12-09): buy first, then connect Aster */}
               {!connected && <p>{t("Next, connect your Aster account.")}</p>}
               {/* guide §4: said before paying, the first time */}
-              {!s.subscription && <p>{t("The in-app agent stops opening new trades. Its open trades are still managed, and your balance stays withdrawable.")}</p>}
+              {!s.subscription && (
+                <p>
+                  {lock
+                    ? t("The in-app agent stops opening new trades. Its open trades are still managed.")
+                    : t("The in-app agent stops opening new trades. Its open trades are still managed, and your balance stays withdrawable.")}
+                </p>
+              )}
+              {/* guide 2026-12-14: read before paying, on a renewal too */}
+              <ProfitLockNote lock={lock} />
             </>
           }
           confirmLabel={t("Pay {price} USDT", { price: shortPrice(chosen.plan.price) })}

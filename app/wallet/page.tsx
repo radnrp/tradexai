@@ -168,7 +168,7 @@ function AccountBalance({ t }: { t: Trader }) {
               unit={t.asset}
               onInfo={() => setInfo(true)}
             />
-            {profit.state === "holding" && profit.unlockAt && <HoldCountdown unlockAt={profit.unlockAt} className="mt-0.5 text-caption text-white" />}
+            {profit.state === "holding" && profit.countdown && profit.unlockAt && <HoldCountdown unlockAt={profit.unlockAt} className="mt-0.5 text-caption text-white" />}
             <Dialog open={info} onOpenChange={setInfo}>
               <DialogContent className="gap-3 p-5">
                 <DialogTitle>{profit.state === "holding" ? tr("Trial profit on hold") : tr("Trial profit")}</DialogTitle>

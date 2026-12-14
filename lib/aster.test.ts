@@ -22,6 +22,8 @@ import {
   isEvmAddress,
   needsDeposit,
   normalizeSignature,
+  planProfitLock,
+  planShortfall,
   planViews,
   shortPrice,
   signChainHex,
@@ -137,6 +139,8 @@ test("the status pill follows connection, subscription, pause and the account", 
 test("errors are read from their code, never from the message", () => {
   assert.equal(asterError(err(400, { code: "ASTER_SIGNATURE_MISMATCH", message: "anything" }), "complete")?.action, "restart");
   assert.equal(asterError(err(400, { code: "ASTER_PREPARE_EXPIRED" }), "complete")?.action, "reprepare");
+  // the offer ended between the price on screen and Pay: nothing charged, plans read again
+  assert.equal(asterError(err(409, { code: "ASTER_PRICE_CHANGED", details: { price: "200.00000000" } }), "subscribe")?.action, "reload_plans");
   assert.equal(asterError(err(400, { code: "ASTER_NOT_PREPARED" }), "complete")?.action, "restart");
   assert.equal(asterError(err(503, { code: "ASTER_NOT_CONFIGURED" }), "prepare")?.code, "ASTER_NOT_CONFIGURED");
   assert.equal(asterError(err(400, { code: "ASTER_PLAN_UNAVAILABLE" }), "subscribe")?.action, "reload_plans");
@@ -317,4 +321,30 @@ test("Persian text comes from the table", () => {
   } finally {
     setLang("en");
   }
+});
+
+test("the lock shown before buying is the plan's own, and nothing for a zero or missing amount", () => {
+  const lock = { amount: "250.00000000", until: "2027-06-14T09:12:00.000Z" };
+  assert.deepEqual(planProfitLock({ trialProfitLock: lock }), lock);
+  assert.equal(planProfitLock({ trialProfitLock: { ...lock, amount: "0.00000000" } }), null);
+  assert.equal(planProfitLock({ trialProfitLock: null }), null);
+  assert.equal(planProfitLock({}), null);
+  assert.equal(planProfitLock(null), null);
+});
+
+test("locked trial profit is in the balance but can't pay for a plan", () => {
+  const held = { enabled: true, withdrawalConditionMet: false, lockedProfit: "250.00000000" };
+  // 300 in the account, 250 of it locked: 50 to spend on a 90 plan
+  assert.deepEqual(planShortfall("90.00000000", "300.00000000", held), { amount: "40.00", usable: "50.00000000", locked: true });
+  assert.equal(planShortfall("50.00000000", "300.00000000", held), null);
+  // short with or without the lock: no need to explain it
+  assert.equal(planShortfall("400.00000000", "300.00000000", held)?.locked, false);
+  // free profit, the rule off, or an older answer: the whole balance counts
+  assert.equal(planShortfall("90.00000000", "300.00000000", { ...held, withdrawalConditionMet: true }), null);
+  assert.equal(planShortfall("90.00000000", "300.00000000", { ...held, enabled: false }), null);
+  assert.equal(planShortfall("90.00000000", "300.00000000", null), null);
+  // more locked than there is (open trades lost since): nothing to spend, never a negative
+  assert.equal(planShortfall("90.00000000", "200.00000000", held)?.amount, "90.00");
+  // balance not known yet: the server decides
+  assert.equal(planShortfall("90.00000000", null, held), null);
 });

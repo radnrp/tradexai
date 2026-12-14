@@ -84,7 +84,8 @@ export function ConfirmDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !busy && onClose()}>
-      <DialogContent onInteractOutside={(e) => e.preventDefault()} className={look?.panel} style={look?.panelStyle}>
+      {/* scrolls on a short screen, so a long text never pushes the buttons off it */}
+      <DialogContent onInteractOutside={(e) => e.preventDefault()} className={cn("max-h-[calc(100dvh-2rem)] overflow-y-auto", look?.panel)} style={look?.panelStyle}>
         <div className="flex flex-col gap-2">
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription asChild>

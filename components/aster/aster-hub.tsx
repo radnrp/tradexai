@@ -16,6 +16,7 @@ import { WalletBar } from "./aster-wallet-bar";
 import { PlanChip } from "./aster-plan-chip";
 import { GLASS, goldText, ProCompare, ProShowcase } from "@/components/pro/pro-showcase";
 import { ProPlanBuy } from "@/components/pro/pro-buy";
+import { ProOfferBanner } from "@/components/pro/pro-launch";
 
 type HubKind = "new" | "pending" | "approving" | "deposit" | "failed" | "revoked";
 
@@ -45,6 +46,8 @@ export function AsterHub({ s }: { s: AsterStatus }) {
     <>
       {!planned ? (
         <>
+          {/* the launch offer, while one runs: its biggest discount and the time left */}
+          <ProOfferBanner className="mb-3" />
           {/* 1. what PRO is and what members get */}
           <ProShowcase />
 
