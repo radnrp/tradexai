@@ -399,6 +399,22 @@ export const BSC_CHAIN = {
 export const isEvmAddress = (v: unknown): v is string => typeof v === "string" && /^0x[0-9a-fA-F]{40}$/.test(v);
 
 /**
+ * A wallet link (…/wc?uri=…) with its WalletConnect URI encoded once. Inside Telegram on Android the wallet picker (Reown AppKit)
+ * encodes the URI twice, for a Telegram that once decoded it on the way out; today's Telegram passes it as it is, so the wallet
+ * decodes once, finds wc%3A… and refuses it (MetaMask: "Invalid deeplink"; Trust Wallet opens and shows nothing). Any other link
+ * comes back unchanged.
+ */
+export function singleEncodedWcLink(url: string): string {
+  return url.replace(/([?&]uri=)(wc%253A[^&#]*)/i, (_, key: string, twice: string) => {
+    try {
+      return key + decodeURIComponent(twice);
+    } catch {
+      return key + twice;
+    }
+  });
+}
+
+/**
  * A wallet's signature as the server takes it: 65 bytes, 0x + 130 hex. Some wallets (hardware ones among them) end with v 0/1
  * instead of 27/28; that's the same signature and is sent as 27/28. Anything else (a smart-contract wallet's longer signature) is
  * null: the server would turn it down.

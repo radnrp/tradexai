@@ -2,7 +2,7 @@
 // Two ways in: a wallet built into the browser (EIP-1193 window.ethereum: MetaMask, Trust, OKX in their own browsers) or WalletConnect
 // to a wallet app, which is the only way inside Telegram. The WalletConnect library (and its wallet picker) is loaded only here, on demand.
 import type { AsterTypedData } from "./api/types";
-import { BSC_CHAIN, chainNumber, isEvmAddress, normalizeSignature, signChainHex, typedDataPayload } from "./aster.ts";
+import { BSC_CHAIN, chainNumber, isEvmAddress, normalizeSignature, signChainHex, singleEncodedWcLink, typedDataPayload } from "./aster.ts";
 import { WALLETCONNECT_PROJECT_ID } from "./env";
 
 export type Eip1193 = { request(args: { method: string; params?: unknown[] }): Promise<unknown> };
@@ -104,8 +104,28 @@ const FEATURED = [
   "38f5d18bd8522c244bdd70cb4a68e0e718865155811c043f052fb9f1c51de662", // Bitget Wallet
 ];
 
+/**
+ * The wallet picker opens a wallet with window.open; inside Telegram on Android its link carries the URI encoded twice, which no
+ * wallet takes (see singleEncodedWcLink). Every link it opens goes out encoded once. Installed once, before the picker loads.
+ */
+let openGuarded = false;
+function guardWalletLinks() {
+  if (openGuarded || typeof window === "undefined") return;
+  openGuarded = true;
+  const open = window.open.bind(window);
+  window.open = (url?: string | URL, target?: string, features?: string) => {
+    if (typeof url === "string") {
+      const fixed = singleEncodedWcLink(url);
+      if (fixed !== url) trace("wallet link encoded once again");
+      url = fixed;
+    }
+    return open(url, target, features);
+  };
+}
+
 function walletConnect(): Promise<WcProvider> {
   if (!WALLETCONNECT_PROJECT_ID) return Promise.reject(new WalletError("no_wallet"));
+  guardWalletLinks();
   wcProvider ??= import("@walletconnect/ethereum-provider")
     .then(({ EthereumProvider }) =>
       EthereumProvider.init({

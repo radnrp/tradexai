@@ -16,6 +16,7 @@ import {
   asterWarnings,
   asterWinRate,
   chainNumber,
+  singleEncodedWcLink,
   daysLeft,
   hasMore,
   isAsterStartParam,
@@ -347,4 +348,18 @@ test("locked trial profit is in the balance but can't pay for a plan", () => {
   assert.equal(planShortfall("90.00000000", "200.00000000", held)?.amount, "90.00");
   // balance not known yet: the server decides
   assert.equal(planShortfall("90.00000000", null, held), null);
+});
+
+test("singleEncodedWcLink undoes the wallet picker's second encoding (Telegram on Android)", () => {
+  const uri = "wc:722b@2?expiryTimestamp=1797537634&relay-protocol=irn&symKey=d433";
+  const once = encodeURIComponent(uri);
+  const twice = encodeURIComponent(once);
+  // what MetaMask was handed: it decoded once and saw wc%3A… ("Invalid deeplink")
+  assert.equal(singleEncodedWcLink(`metamask://wc?uri=${twice}`), `metamask://wc?uri=${once}`);
+  assert.equal(singleEncodedWcLink(`trust://wc?uri=${twice}`), `trust://wc?uri=${once}`);
+  assert.equal(singleEncodedWcLink(`https://link.trustwallet.com/wc?uri=${twice}`), `https://link.trustwallet.com/wc?uri=${once}`);
+  // a link encoded once, or not a wallet link at all, is left alone
+  assert.equal(singleEncodedWcLink(`metamask://wc?uri=${once}`), `metamask://wc?uri=${once}`);
+  assert.equal(singleEncodedWcLink("https://t.me/tradexai"), "https://t.me/tradexai");
+  assert.equal(singleEncodedWcLink(`okx://wc?uri=${twice}&x=1`), `okx://wc?uri=${once}&x=1`);
 });
