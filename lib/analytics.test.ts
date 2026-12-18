@@ -1,7 +1,7 @@
 // Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { campaignCode, isUuid4, quietly, uuid4 } from "./analytics.ts";
+import { campaignCode, isUuid4, onceSeen, quietly, uuid4 } from "./analytics.ts";
 
 test("campaign code comes only from cmp_ start params", () => {
   assert.equal(campaignCode("cmp_launch_20261025"), "launch_20261025");
@@ -66,4 +66,55 @@ test("quietly retries only retryable errors and never throws", async () => {
   );
   assert.equal(down, false);
   assert.equal(n, 3);
+});
+
+/** An app whose visibility the test switches; `watchers` shows whether anything is still listening. */
+function fakeApp(visible: boolean) {
+  const watchers = new Set<() => void>();
+  return {
+    watchers,
+    set(v: boolean) {
+      visible = v;
+      for (const w of [...watchers]) w();
+    },
+    env: {
+      visible: () => visible,
+      watch(changed: () => void) {
+        watchers.add(changed);
+        return () => void watchers.delete(changed);
+      },
+    },
+  };
+}
+
+test("onceSeen: a page on screen counts once, later changes never count it again", () => {
+  const app = fakeApp(true);
+  let sent = 0;
+  onceSeen(app.env, () => sent++);
+  assert.equal(sent, 1);
+  app.set(false);
+  app.set(true);
+  assert.equal(sent, 1);
+});
+
+test("onceSeen: nothing while in the background, once on coming back", () => {
+  const app = fakeApp(false);
+  let sent = 0;
+  onceSeen(app.env, () => sent++);
+  app.set(false);
+  assert.equal(sent, 0);
+  app.set(true);
+  app.set(false);
+  app.set(true);
+  assert.equal(sent, 1);
+  assert.equal(app.watchers.size, 0);
+});
+
+test("onceSeen: a page left before it was seen never counts", () => {
+  const app = fakeApp(false);
+  let sent = 0;
+  onceSeen(app.env, () => sent++)();
+  app.set(true);
+  assert.equal(sent, 0);
+  assert.equal(app.watchers.size, 0);
 });

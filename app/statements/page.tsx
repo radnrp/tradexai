@@ -5,6 +5,7 @@ import { ChartCandlestickIcon, DashboardSquare01Icon, MoneyExchange01Icon } from
 import type { Range } from "@/lib/api/types";
 import { useStatement } from "@/lib/queries";
 import { haptic } from "@/lib/telegram";
+import { useTrackView } from "@/lib/track";
 import { t as tr, type Key } from "@/lib/i18n";
 import { Funding } from "@/components/statement/funding";
 import { Overview } from "@/components/statement/overview";
@@ -31,6 +32,7 @@ export default function StatementsPage() {
   const [tab, setTab] = useState<Tab>("overview");
   // no instanceId: the full history, earlier agents included
   const st = useStatement(range);
+  useTrackView("statement_viewed", !!st.data);
 
   return (
     <Page>

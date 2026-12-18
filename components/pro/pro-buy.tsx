@@ -13,6 +13,7 @@ import { describeError } from "@/lib/labels";
 import { ceilTo, cmp, fmt, sub } from "@/lib/money";
 import { qk, useInvalidateLedger, useTrader } from "@/lib/queries";
 import { haptic } from "@/lib/telegram";
+import { trackPage } from "@/lib/track";
 import { usePendingAction } from "@/lib/use-pending-action";
 import { useOpenDeposit } from "@/components/deposit/deposit-sheet";
 import { ConfirmDialog } from "@/components/ui/dialog";
@@ -41,6 +42,7 @@ export function ProPlanBuy({ s }: { s: AsterStatus }) {
   const connected = s.connection && ["connected", "approving"].includes(s.connection.status);
 
   function pick(v: PlanView) {
+    trackPage("pro_plan_selected");
     // not enough to spend on the TradeXai balance: a deposit of what's missing, never a purchase that's bound to fail. Not for a
     // purchase still unconfirmed: it may have gone through and taken the money, and paying again is what settles it
     const short = pending?.body.planId === v.plan.id ? null : planShortfall(v.plan.price, balance, trader?.trialProfitProtection);

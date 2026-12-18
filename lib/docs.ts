@@ -2,20 +2,24 @@
 // A bot button opens one directly: t.me/<bot>/<app>?startapp=doc_<id>.
 import type { Key, Lang } from "./i18n/index.ts";
 
-export type DocId = "rules" | "terms" | "how-it-works";
+export type DocId = "rules" | "terms" | "how-it-works" | "partners";
 export type DocPath = `/${DocId}`;
 
-type DocMeta = { id: DocId; path: DocPath; file: string; label: Key; startParam: string };
+type DocMeta = { id: DocId; path: DocPath; file: string; label: Key; startParam: string; unlisted?: true };
 
 /**
  * Footer and Profile order. `file` is the Persian text under content/docs, and the name the documents link each other by; the
- * English text sits beside it as `<name>.en.md`.
+ * English text sits beside it as `<name>.en.md`. `unlisted` keeps a document out of those lists: the partner rules open from the PRO
+ * commission card, which shows them only while the program is on at the server.
  */
 export const DOCS: DocMeta[] = [
   { id: "how-it-works", path: "/how-it-works", file: "how-it-works.md", label: "How it works & FAQ", startParam: "doc_how" },
   { id: "rules", path: "/rules", file: "rules.md", label: "Rules", startParam: "doc_rules" },
   { id: "terms", path: "/terms", file: "terms-of-use.md", label: "Terms of use", startParam: "doc_terms" },
+  { id: "partners", path: "/partners", file: "partners.md", label: "Partner program rules", startParam: "doc_partners", unlisted: true },
 ];
+/** What the footer, Profile and "More to read" list. */
+export const LISTED_DOCS = DOCS.filter((d) => !d.unlisted);
 
 export const docMeta = (id: DocId) => DOCS.find((d) => d.id === id)!;
 

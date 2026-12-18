@@ -44,6 +44,9 @@ export const API = {
   /** One real tap on a "fund XENO" call to action; a retry sends the same eventId. Nothing personal goes in the body. */
   analyticsEvent: (body: { eventId: string; event: "fund_xeno_clicked" }) => api<{ accepted: true }>("/analytics/events", { method: "POST", body }),
 
+  /** A PRO or Statement step (guide 2026-12-18). The server counts each once per user per UTC day, so the eventId isn't used there. */
+  pageEvent: (body: { eventId: string; event: T.PageEvent }) => api<{ accepted: true }>("/analytics/events", { method: "POST", body }),
+
   /** Read once per session on Home: the deposit tutorial for a new account from a campaign link, or null. */
   campaignTutorial: () => api<T.CampaignTutorial>("/analytics/campaign-tutorial"),
   /** Safe to send again: the server counts each once per account and campaign. The campaign isn't sent, the server knows it. */
@@ -91,6 +94,9 @@ export const API = {
   /** Booked commissions and rewards, newest first. No range: totals are lifetime. */
   referralEarnings: (page: number, type: T.ReferralEarningType = "all", limit = 20) =>
     api<T.PageResult<T.ReferralEarning>>(`/referrals/earnings${qs({ page, limit, type })}`),
+  proCommissions: (page: number, limit = 20) => api<T.PageResult<T.ProCommission>>(`/referrals/pro/commissions${qs({ page, limit })}`),
+  /** Moves the whole released PRO commission to the main balance; the same key always gets the first answer. */
+  transferProCommission: (key: string) => api<{ transferred: T.Dec; available: T.Dec }>("/referrals/pro/transfer", { method: "POST", body: {}, key }),
   platformPolicy: () => api<T.PlatformPolicy>("/platform/policy"),
 
   /** When to invite feedback (also in GET /trader engagement.feedbackCta). */

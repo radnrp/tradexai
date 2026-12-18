@@ -1,7 +1,8 @@
-import type { ReferralEarning, ReferralUser, Referrals } from "./api/types";
+import type { ProCommission, ProCommissionSummary, ReferralEarning, ReferralUser, Referrals } from "./api/types";
 import { t, type Key } from "./i18n/index.ts";
 import type { Tone } from "./labels";
-import { fmt, trimZeros } from "./money.ts";
+import { fmtDateTime } from "./format.ts";
+import { fmt, sign, trimZeros } from "./money.ts";
 
 // The invite program (contract 2026-10-27): tiers by qualified direct invites, a share of friends' collected trade fees, and a
 // one-time 1 USDT reward per qualified invite. Every state here is the server's; nothing is promoted from amounts seen in the app.
@@ -52,3 +53,43 @@ export function earningNote(e: ReferralEarning): string | null {
 }
 
 const decimals = (v: string) => (trimZeros(v).split(".")[1] ?? "").length;
+
+// ---- PRO commission (guide 2026-12-18)
+
+/**
+ * What of the PRO commission shows. full: the program is on (figures, the PRO invite link and its text). balance: it's off, but there
+ * is or was money in it, so only the figures, the list and the transfer. null: nothing at all, as on an older server.
+ */
+export function proCommissionView(p: ProCommissionSummary | null | undefined): "full" | "balance" | null {
+  if (!p) return null;
+  if (p.enabled) return "full";
+  return [p.pending, p.inReview, p.available, p.totalCredited].some((v) => sign(v) > 0) ? "balance" : null;
+}
+
+/** The terms beside the PRO link, at the server's rates and days. "Fresh deposits" stays in: the rate isn't on the whole price. */
+export function proCommissionTerms(p: Pick<ProCommissionSummary, "initialRateBps" | "renewalRateBps" | "pendingDays">): string {
+  const rate = sharePct(p.initialRateBps);
+  return [
+    p.initialRateBps === p.renewalRateBps
+      ? t("When a friend buys or renews PRO, you get {rate} of the part paid with fresh deposits.", { rate })
+      : t("You get {rate} of a friend's first PRO purchase and {renewal} of each renewal, counted on the part paid with fresh deposits.", { rate, renewal: sharePct(p.renewalRateBps) }),
+    t(p.pendingDays === 1 ? "It's released after {n} day." : "It's released after {n} days.", { n: p.pendingDays }),
+    t("Income isn't guaranteed. When you share the link, say that you earn a commission."),
+  ].join(" ");
+}
+
+/** A commission's state. A pending amount can still go down, so it's never called final. */
+export function proCommissionStatus(c: Pick<ProCommission, "status" | "releaseAt">): { label: string; tone: Tone } {
+  switch (c.status) {
+    case "pending":
+      return { label: c.releaseAt ? t("On hold, released {at}", { at: fmtDateTime(c.releaseAt) }) : t("On hold"), tone: "pending" };
+    case "review":
+      return { label: t("Under review"), tone: "info" };
+    case "credited":
+      return { label: t("Released"), tone: "ok" };
+    case "cancelled":
+      return { label: t("Cancelled"), tone: "idle" };
+    default:
+      return { label: c.status.replace(/_/g, " "), tone: "idle" };
+  }
+}

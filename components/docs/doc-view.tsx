@@ -5,6 +5,7 @@ import {
   ArrowRight01Icon,
   ChartLineData01Icon,
   CustomerSupportIcon,
+  Agreement01Icon,
   GiftIcon,
   HelpCircleIcon,
   JusticeScale01Icon,
@@ -15,13 +16,13 @@ import {
   Wallet01Icon,
 } from "@hugeicons/core-free-icons";
 import type { IconSvgElement } from "@hugeicons/react";
-import { DOCS, docMeta, type Block, type DocId, type DocSet, type Inline } from "@/lib/docs";
+import { docMeta, LISTED_DOCS, type Block, type DocId, type DocSet, type Inline } from "@/lib/docs";
 import { getLang, t } from "@/lib/i18n";
 import { haptic, openExternal } from "@/lib/telegram";
 import { Icon } from "@/components/ui/icon";
 import { Card, FlowHeader, Page, SectionTitle } from "@/components/ui/primitives";
 
-export const DOC_ICON: Record<DocId, IconSvgElement> = { "how-it-works": HelpCircleIcon, rules: JusticeScale01Icon, terms: LegalDocument01Icon };
+export const DOC_ICON: Record<DocId, IconSvgElement> = { "how-it-works": HelpCircleIcon, rules: JusticeScale01Icon, terms: LegalDocument01Icon, partners: Agreement01Icon };
 
 // How it works & FAQ's topics, in the order of its sections (both languages share it; a docs test keeps them in step)
 const HELP_ICONS = [Rocket01Icon, GiftIcon, Wallet01Icon, RoboticIcon, ChartLineData01Icon, PieChartIcon, CustomerSupportIcon];
@@ -47,7 +48,7 @@ export type SectionIcon = { icon: IconSvgElement; tone?: string };
  */
 export function DocView({ id, docs }: { id: DocId; docs: DocSet }) {
   const doc = docs[getLang()];
-  const others = DOCS.filter((d) => d.id !== id);
+  const others = LISTED_DOCS.filter((d) => d.id !== id);
   const faq = doc.sections.some((s) => s.blocks.some((b) => b.kind === "h3"));
   return (
     <Page nav={false}>

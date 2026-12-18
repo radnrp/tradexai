@@ -2,8 +2,9 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { PRO_HOME } from "@/lib/pro";
-import { useProMode } from "@/lib/queries";
+import { useAsterStatus, useProMode } from "@/lib/queries";
 import { tg } from "@/lib/telegram";
+import { useTrackView } from "@/lib/track";
 import { AsterExchange } from "@/components/aster/aster-exchange";
 import { ProBackdrop } from "@/components/pro/pro-showcase";
 import { FlowHeader, Page, Skeleton } from "@/components/ui/primitives";
@@ -20,6 +21,9 @@ export default function ProPage() {
     if (mode === "pro") router.replace(PRO_HOME);
     else if (mode === "off") router.replace("/");
   }, [mode, router]);
+  // counted once the page itself is up (AsterExchange's own read), not its skeleton or the way through to PRO's home
+  const ready = !!useAsterStatus().data;
+  useTrackView("pro_page_viewed", mode === "normal" && ready);
 
   return (
     <>

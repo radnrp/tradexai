@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { AGENT_INFO_FILE, DOCS, docBotLink, docFile, docPath, langFile, parseDoc, parseInline } from "./docs.ts";
+import { AGENT_INFO_FILE, DOCS, docBotLink, docFile, docPath, langFile, LISTED_DOCS, parseDoc, parseInline } from "./docs.ts";
 
 test("bold and links; other documents become app paths, https stays external, anything else is text", () => {
   assert.deepEqual(parseInline("a **b** [c](rules.md) [d](https://t.me/x) [e](javascript:x)"), [
@@ -52,6 +52,7 @@ test("start params open their document only", () => {
   assert.equal(docPath("doc_rules"), "/rules");
   assert.equal(docPath("doc_terms"), "/terms");
   assert.equal(docPath("doc_how"), "/how-it-works");
+  assert.equal(docPath("doc_partners"), "/partners");
   for (const s of [undefined, null, "", "cmp_launch", "ntf_" + "a".repeat(32) + "_home", "0123456789abcdef", "doc_x"]) assert.equal(docPath(s), null);
   assert.equal(docBotLink("rules", "Bot", "App"), "https://t.me/Bot/App?startapp=doc_rules");
   assert.equal(docBotLink("terms", "Bot", ""), "https://t.me/Bot?startapp=doc_terms");
@@ -59,4 +60,9 @@ test("start params open their document only", () => {
   assert.equal(docFile("terms", "fa"), "terms-of-use.md");
   assert.equal(docFile("terms", "en"), "terms-of-use.en.md");
   assert.equal(langFile(AGENT_INFO_FILE, "en"), "agent-info.en.md");
+});
+
+test("the partner rules stay out of the app's lists, and the owner's internal note out of the text", () => {
+  assert.deepEqual(LISTED_DOCS.map((d) => d.id), ["how-it-works", "rules", "terms"]);
+  for (const l of ["fa", "en"] as const) assert.doesNotMatch(readFileSync(`content/docs/${docFile("partners", l)}`, "utf8"), /یادداشت|داخلی برای مالک|Draft|پیشنهادی|Phase3|internal/i);
 });

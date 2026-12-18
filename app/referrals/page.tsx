@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import {
   Award01Icon,
-  Copy01Icon,
   GiftIcon,
   Invoice01Icon,
   MoneyReceive01Icon,
@@ -20,12 +19,14 @@ import { API } from "@/lib/api/client";
 import type { PageResult, ReferralEarning, ReferralEarningType, ReferralUser, Referrals } from "@/lib/api/types";
 import { fmtAgo, fmtDateTime } from "@/lib/format";
 import { cmp, fmt, trimZeros } from "@/lib/money";
-import { bountyActive, earningNote, programActive, qualificationLabel, rewardState, sharePct, tierProgress } from "@/lib/partner";
+import { bountyActive, earningNote, proCommissionView, programActive, qualificationLabel, rewardState, sharePct, tierProgress } from "@/lib/partner";
 import { qk, useReferrals } from "@/lib/queries";
-import { haptic, openExternal } from "@/lib/telegram";
+import { openExternal } from "@/lib/telegram";
 import { t as tr, type Key } from "@/lib/i18n";
+import { InviteTicket } from "@/components/referrals/invite-ticket";
+import { ProCommissionCard, ProCommissions } from "@/components/referrals/pro-commission";
 import { Button } from "@/components/ui/button";
-import { Chip, copyText, Segmented } from "@/components/ui/controls";
+import { Chip, Segmented } from "@/components/ui/controls";
 import { Icon } from "@/components/ui/icon";
 import { Amount, Card, dotCls, EmptyState, ErrorState, FlowHeader, ListSkeleton, Notice, Page, Pill, Skeleton } from "@/components/ui/primitives";
 
@@ -63,6 +64,7 @@ export default function ReferralsPage() {
 function Content({ r, stale, updatedAt }: { r: Referrals; stale: boolean; updatedAt: number }) {
   // tiers, counters and the reward only when the server says the program is on; otherwise the flat rate as before
   const active = programActive(r);
+  const pro = proCommissionView(r.pro);
   useListsFollow(r);
 
   return (
@@ -74,9 +76,10 @@ function Content({ r, stale, updatedAt }: { r: Referrals; stale: boolean; update
       )}
       <Summary r={r} active={active} />
       <InviteCard r={r} />
+      {r.pro && pro && <ProCommissionCard p={r.pro} code={r.referralCode} full={pro === "full"} />}
       {active && r.tier && <TierCard r={r} tier={r.tier} />}
       {bountyActive(r) && r.bounty && <RewardCard r={r} bounty={r.bounty} />}
-      <Lists active={active} />
+      <Lists active={active} pro={!!pro} />
     </div>
   );
 }
@@ -84,13 +87,15 @@ function Content({ r, stale, updatedAt }: { r: Referrals; stale: boolean; update
 /** New income or a newly qualified friend shows in the summary first; the lists follow it instead of polling on their own. */
 function useListsFollow(r: Referrals) {
   const qc = useQueryClient();
-  const sig = [r.totals?.totalEarned ?? r.earned, r.referredUsers, r.fundedReferrals, r.qualifiedReferrals, r.bounty?.paidCount].join("|");
+  const pro = r.pro && [r.pro.pending, r.pro.inReview, r.pro.totalCredited, r.pro.purchases, r.pro.renewals].join();
+  const sig = [r.totals?.totalEarned ?? r.earned, r.referredUsers, r.fundedReferrals, r.qualifiedReferrals, r.bounty?.paidCount, pro].join("|");
   const prev = useRef(sig);
   useEffect(() => {
     if (prev.current === sig) return;
     prev.current = sig;
     qc.invalidateQueries({ queryKey: qk.referralUsers });
     qc.invalidateQueries({ queryKey: ["referrals", "earnings"] });
+    qc.invalidateQueries({ queryKey: qk.proCommissions });
   }, [sig, qc]);
 }
 
@@ -162,45 +167,6 @@ function InviteCard({ r }: { r: Referrals }) {
       )}
       <p className="mt-3 text-caption text-muted-foreground">{tr("New users only. No extra cost to your friend.")}</p>
     </Card>
-  );
-}
-
-/** The link as a tear-off ticket: tap anywhere on it to copy. The code part is what makes it yours, so it stands out. */
-function InviteTicket({ link, code }: { link: string | null; code: string }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const t = setTimeout(() => setCopied(false), 1600);
-    return () => clearTimeout(t);
-  }, [copied]);
-  const text = link ?? code;
-  const tail = encodeURIComponent(code);
-  // the link's start, shown small above the code; a link that doesn't end in the code is shown whole
-  const base = link?.endsWith(tail) ? link.replace("https://", "").slice(0, -tail.length) : null;
-
-  return (
-    <button
-      type="button"
-      onClick={() =>
-        copyText(text).then(() => {
-          haptic.success();
-          setCopied(true);
-        })
-      }
-      aria-label={tr(copied ? "Copied" : link ? "Copy invite link" : "Copy invite code")}
-      className={`mt-3 flex w-full items-center gap-3 rounded-md border border-dashed p-3 text-start transition-colors ${copied ? "border-primary bg-primary/6" : "border-subtle bg-surface-raised active:bg-surface"}`}
-    >
-      <span className="min-w-0 flex-1">
-        {base != null && <span dir="ltr" className="block truncate font-latin text-caption text-muted-foreground">{base}</span>}
-        <span dir="ltr" className={`block truncate font-latin tracking-wide ${link && base == null ? "text-body-sm" : "text-h2"}`}>{link && base == null ? link : code}</span>
-      </span>
-      <span className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-label ${copied ? "bg-primary text-primary-foreground" : "bg-surface text-foreground"}`}>
-        <motion.span key={String(copied)} initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ duration: 0.18 }} className="flex">
-          <Icon icon={copied ? Tick02Icon : Copy01Icon} size={16} />
-        </motion.span>
-        {tr(copied ? "Copied" : "Copy")}
-      </span>
-    </button>
   );
 }
 
@@ -308,8 +274,10 @@ function RewardCard({ r, bounty }: { r: Referrals; bounty: NonNullable<Referrals
   );
 }
 
-function Lists({ active }: { active: boolean }) {
-  const [tab, setTab] = useState<"friends" | "earnings">("friends");
+function Lists({ active, pro }: { active: boolean; pro: boolean }) {
+  const [picked, setTab] = useState<"friends" | "earnings" | "pro">("friends");
+  // a program switched off with nothing in it takes its list away
+  const tab = picked === "pro" && !pro ? "friends" : picked;
   return (
     <section className="mt-4">
       <Segmented
@@ -319,9 +287,14 @@ function Lists({ active }: { active: boolean }) {
         options={[
           { value: "friends", label: tr("Friends") },
           { value: "earnings", label: tr("Earnings") },
+          ...(pro ? [{ value: "pro" as const, label: "PRO" }] : []),
         ]}
       />
-      <div className="mt-3">{tab === "friends" ? <Friends active={active} /> : <Earnings />}</div>
+      <div className="mt-3">
+        {tab === "friends" && <Friends active={active} />}
+        {tab === "earnings" && <Earnings />}
+        {tab === "pro" && <ProCommissions />}
+      </div>
     </section>
   );
 }

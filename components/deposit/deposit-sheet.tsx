@@ -100,11 +100,12 @@ function DepositForm({ initialAmount, onCreated }: { initialAmount?: string; onC
   const { run, pending, settle } = usePendingAction<Body>("deposit");
   const draft = tokenByCode(pending?.body.payCurrency);
 
-  const [chosenNetwork, setNetwork] = useState<string | null>(draft?.network ?? null);
+  // the coin first (USDT, USDC…), then the network it is sent on
+  const [chosenCoin, setCoin] = useState<string | null>(draft?.currency ?? null);
   const [code, setCode] = useState<string | null>(draft?.code ?? null);
   // an unfinished earlier try wins, so a retry never turns into a second payment of another amount
   const [amount, setAmount] = useState(pending?.body.amount ?? initialAmount ?? "");
-  const [picking, setPicking] = useState<"network" | "token" | null>(null);
+  const [picking, setPicking] = useState<"token" | "network" | null>(null);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   // the server turned the last request down (coin, minimum or provider); the form stays filled in
@@ -130,12 +131,14 @@ function DepositForm({ initialAmount, onCreated }: { initialAmount?: string; onC
   const help = supportHref(ui?.supportUrl, SUPPORT_URL);
 
   const tokens = useMemo(() => depositTokens(currencies.data?.currencies), [currencies.data]);
-  const networks = [...new Set(tokens.map((t) => t.network))];
-  // a refreshed list can drop the chosen network; then it simply counts as not chosen
-  const network = chosenNetwork && networks.includes(chosenNetwork) ? chosenNetwork : null;
-  const onNetwork = tokens.filter((t) => t.network === network);
-  const token = onNetwork.find((t) => t.code === code) ?? null;
-  const net = network ? networkInfo(network) : null;
+  // one entry per coin, shown with its first listing's icon
+  const coins = [...new Map(tokens.map((t) => [t.currency, t])).values()];
+  const networkCount = (currency: string) => tokens.filter((t) => t.currency === currency).length;
+  // a refreshed list can drop the chosen coin; then it simply counts as not chosen
+  const coin = coins.find((c) => c.currency === chosenCoin) ?? null;
+  const ofCoin = tokens.filter((t) => t.currency === coin?.currency);
+  const token = ofCoin.find((t) => t.code === code) ?? null;
+  const net = token ? networkInfo(token.network) : null;
 
   const minUsd = token?.minUsd;
   const underMin = !!minUsd && isAmount(amount, 10, 2) && cmp(amount, minUsd) < 0;
@@ -149,24 +152,24 @@ function DepositForm({ initialAmount, onCreated }: { initialAmount?: string; onC
   // a too-small amount is worth saying as soon as it's typed; the rest waits for the button
   const showAmountError = !!token && !!amountError && (tried || underMin);
 
-  function pickNetwork(id: string) {
+  function pickCoin(currency: string) {
     haptic.select();
     clearErrors();
-    setNetwork(id);
-    const coins = tokens.filter((t) => t.network === id);
-    // one coin on this network: nothing to choose
-    if (coins.length === 1) {
-      setCode(coins[0].code);
+    setCoin(currency);
+    const listings = tokens.filter((t) => t.currency === currency);
+    // one network for this coin: nothing to choose
+    if (listings.length === 1) {
+      setCode(listings[0].code);
       setPicking(null);
     } else {
-      if (!coins.some((t) => t.code === code)) setCode(null);
-      setPicking("token");
+      if (!listings.some((t) => t.code === code)) setCode(null);
+      setPicking("network");
     }
   }
 
   async function submit() {
     setTried(true);
-    if (!token) return setPicking(network ? "token" : "network");
+    if (!token) return setPicking(coin ? "network" : "token");
     if (amountError) return haptic.error();
     setBusy(true);
     clearErrors();
@@ -193,7 +196,7 @@ function DepositForm({ initialAmount, onCreated }: { initialAmount?: string; onC
       } else if (code === "DEPOSIT_CURRENCY_UNAVAILABLE") {
         settle();
         setCode(null);
-        setPicking("token");
+        setPicking("network");
         qc.invalidateQueries({ queryKey: ["deposit-currencies"] });
         toast.error(tr("Token unavailable"), { description: tr("Pick another token.") });
       } else if (code === "DEPOSIT_PROVIDER_UNAVAILABLE") {
@@ -240,45 +243,45 @@ function DepositForm({ initialAmount, onCreated }: { initialAmount?: string; onC
         </Notice>
       )}
 
-      <Step n={1} icon={Coins01Icon} title={tr("Network & token")} body={tr("Must match your wallet")} done={!!token}>
+      <Step n={1} icon={Coins01Icon} title={tr("Token & network")} body={tr("Must match your wallet")} done={!!token}>
         <div className="grid grid-cols-2 gap-2">
-          <Trigger
-            label={tr("Network")}
-            open={picking === "network"}
-            onToggle={() => setPicking(picking === "network" ? null : "network")}
-            placeholder={tr("Select")}
-            value={net && <Picked icon={net.icon ? <Image src={net.icon} alt="" width={20} height={20} className="size-5 rounded-full" /> : <Icon icon={Globe02Icon} size={18} />} name={net.name} />}
-          />
           <Trigger
             label={tr("Token")}
             open={picking === "token"}
-            disabled={!network}
             onToggle={() => setPicking(picking === "token" ? null : "token")}
-            placeholder={network ? tr("Select") : tr("Network first")}
-            value={token && <Picked icon={<TokenIcon token={token} size={20} />} name={token.currency} />}
+            placeholder={tr("Select")}
+            value={coin && <Picked icon={<TokenIcon token={coin} size={20} />} name={coin.currency} />}
+          />
+          <Trigger
+            label={tr("Network")}
+            open={picking === "network"}
+            disabled={!coin}
+            onToggle={() => setPicking(picking === "network" ? null : "network")}
+            placeholder={coin ? tr("Select") : tr("Token first")}
+            value={net && <Picked icon={net.icon ? <Image src={net.icon} alt="" width={20} height={20} className="size-5 rounded-full" /> : <Icon icon={Globe02Icon} size={18} />} name={net.name} />}
           />
         </div>
         <AnimatePresence initial={false}>
-          {(picking === "network" || (picking === "token" && network)) && (
+          {(picking === "token" || (picking === "network" && coin)) && (
             <motion.ul
               role="listbox"
-              aria-label={picking === "network" ? tr("Networks") : tr("Tokens")}
+              aria-label={picking === "token" ? tr("Tokens") : tr("Networks")}
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: "auto", opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
               transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
               className="mt-2 max-h-56 overflow-y-auto rounded-md border border-primary bg-surface-raised p-1.5"
             >
-              {picking === "network"
-                ? networks.map((id) => (
-                    <Option key={id} selected={id === network} onSelect={() => pickNetwork(id)}>
-                      <NetworkLabel id={id} />
+              {picking === "token"
+                ? coins.map((c) => (
+                    <Option key={c.currency} selected={c.currency === coin?.currency} onSelect={() => pickCoin(c.currency)}>
+                      <CoinLabel token={c} />
                       <span className="ms-auto text-caption text-muted-foreground">
-                        {tr(tokens.filter((t) => t.network === id).length > 1 ? "{n} tokens" : "{n} token", { n: tokens.filter((t) => t.network === id).length })}
+                        {networkCount(c.currency) > 1 ? tr("{n} networks", { n: networkCount(c.currency) }) : networkInfo(c.network).name}
                       </span>
                     </Option>
                   ))
-                : onNetwork.map((t) => (
+                : ofCoin.map((t) => (
                     <Option
                       key={t.code}
                       selected={t.code === code}
@@ -289,7 +292,7 @@ function DepositForm({ initialAmount, onCreated }: { initialAmount?: string; onC
                         setPicking(null);
                       }}
                     >
-                      <TokenLabel token={t} />
+                      <NetworkLabel id={t.network} />
                       {t.minUsd && <span className="ms-auto text-caption text-muted-foreground tabular-nums">{tr("Min {min}", { min: `$${trimZeros(t.minUsd)}` })}</span>}
                     </Option>
                   ))}
@@ -325,7 +328,7 @@ function DepositForm({ initialAmount, onCreated }: { initialAmount?: string; onC
                   ),
                 })
               ) : (
-                tr("Pick a token first")
+                tr(coin ? "Pick a network first" : "Pick a token first")
               )}
             </span>
           }
@@ -451,21 +454,11 @@ function NetworkLabel({ id }: { id: string }) {
   );
 }
 
-function TokenLabel({ token }: { token: DepositToken }) {
-  const badge = networkInfo(token.network).icon;
+function CoinLabel({ token }: { token: DepositToken }) {
   return (
     <span className="flex min-w-0 items-center gap-3">
-      <span className="relative shrink-0">
-        <TokenIcon token={token} size={32} />
-        {/* small network badge, the way wallets show "USDT on BSC" */}
-        {badge && (
-          <Image src={badge} alt="" width={14} height={14} className="absolute -bottom-0.5 -end-0.5 size-3.5 rounded-full ring-2 ring-surface-raised" />
-        )}
-      </span>
-      <span className="min-w-0">
-        <span className="block truncate text-body-sm font-semibold">{token.currency}</span>
-        <span className="block text-caption text-muted-foreground">{tr("on {coin}", { coin: networkInfo(token.network).name })}</span>
-      </span>
+      <TokenIcon token={token} size={32} />
+      <span className="truncate text-body-sm font-semibold">{token.currency}</span>
     </span>
   );
 }

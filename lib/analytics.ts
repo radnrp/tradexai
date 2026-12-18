@@ -46,3 +46,24 @@ export async function quietly(send: () => Promise<unknown>, o: { tries: number; 
   }
   return false;
 }
+
+/**
+ * Calls `send` once, as soon as the user can see the app: right away, or when it comes back from the background. `watch` reports
+ * every change and returns its own clean-up. Returns the clean-up for a page that's left before it was seen.
+ */
+export function onceSeen(o: { visible: () => boolean; watch: (changed: () => void) => () => void }, send: () => void): () => void {
+  if (o.visible()) {
+    send();
+    return () => {};
+  }
+  let stop: (() => void) | null = o.watch(() => {
+    if (!stop || !o.visible()) return;
+    stop();
+    stop = null;
+    send();
+  });
+  return () => {
+    stop?.();
+    stop = null;
+  };
+}

@@ -12,7 +12,7 @@ import { ShareSheet } from "@/components/share/share-sheet";
 import { Icon } from "@/components/ui/icon";
 import { Card, FlowHeader, Page, Row } from "@/components/ui/primitives";
 import { DOC_ICON } from "@/components/docs/doc-view";
-import { DOCS } from "@/lib/docs";
+import { LISTED_DOCS } from "@/lib/docs";
 import { AsterProfileLink } from "@/components/aster/aster-entry";
 
 const LINKS = [
@@ -92,7 +92,7 @@ export default function ProfilePage() {
       </Card>
 
       <Card className="mt-3 p-1.5">
-        {DOCS.map((d) => (
+        {LISTED_DOCS.map((d) => (
           <Link key={d.id} href={d.path} className="flex min-h-14 items-center gap-3 rounded-md px-2.5 py-2 active:bg-surface-raised">
             <span className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-raised">
               <Icon icon={DOC_ICON[d.id]} size={18} />

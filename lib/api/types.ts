@@ -1258,7 +1258,48 @@ export interface Referrals {
     retroactiveFeeRepricing: boolean;
     tiers: PartnerTier[];
   };
+  /** Commission on direct invites' PRO purchases (guide 2026-12-18); absent on an older server. */
+  pro?: ProCommissionSummary;
   asOf?: string;
+}
+
+/** Counted only on the part of a purchase paid with fresh deposits. Rates and days are the owner's settings: never fixed in the app. */
+export interface ProCommissionSummary {
+  enabled: boolean;
+  asset: string;
+  initialRateBps: number;
+  renewalRateBps: number;
+  pendingDays: number;
+  basis: "fresh_deposits" | (string & {});
+  /** The invite link that opens the PRO page; null when the server has no bot configured. */
+  referralUrl: string | null;
+  /** Still in the waiting period: may go down or be cancelled. */
+  pending: Dec;
+  inReview: Dec;
+  /** Can be moved to the main balance. */
+  available: Dec;
+  /** Everything released so far, what was moved included. */
+  totalCredited: Dec;
+  nextReleaseAt: string | null;
+  purchases: number;
+  renewals: number;
+  /** In the user's language; null: no button. */
+  links: { channel: string | null; rules: string | null };
+}
+
+/** GET /referrals/pro/commissions, newest first. Who bought, and why one is held or cancelled, is left out on purpose. */
+export interface ProCommission {
+  id: string;
+  type: "pro_purchase" | "pro_renewal" | (string & {});
+  status: "pending" | "review" | "credited" | "cancelled" | (string & {});
+  amount: Dec;
+  asset: string;
+  rateBps: number;
+  /** A day, without a time ("2026-12-16"). */
+  purchasedOn: string;
+  /** Only while pending. */
+  releaseAt: string | null;
+  creditedAt: string | null;
 }
 
 export type QualificationStatus = "awaiting_funding" | "awaiting_settled_trade" | "qualified";
@@ -1450,3 +1491,6 @@ export interface AsterPerformance {
   /** realizedPnl + commission + funding. */
   net: Dec;
 }
+
+/** What the user saw or chose on the way to PRO (POST /analytics/events, guide 2026-12-18). The server records the later steps itself. */
+export type PageEvent = "pro_page_viewed" | "pro_plan_selected" | "statement_viewed";

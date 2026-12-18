@@ -17,6 +17,7 @@ export const qk = {
   referrals: ["referrals"] as const,
   referralUsers: ["referrals", "users"] as const,
   referralEarnings: (type: ReferralEarningType) => ["referrals", "earnings", type] as const,
+  proCommissions: ["referrals", "pro"] as const,
   platformPolicy: ["platform-policy"] as const,
   deposits: ["deposits"] as const,
   withdrawals: ["withdrawals"] as const,

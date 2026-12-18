@@ -85,6 +85,7 @@ const JOURNAL: Record<string, Key> = {
   trade_exit: "Trade closed",
   trade_fee: "Fee",
   referral_bounty: "Referral reward",
+  partner_transfer: "PRO commission",
   funding: "Funding",
   subscription_purchase: "Plan purchase",
   withdrawal_reserve: "Held for withdrawal",
@@ -189,6 +190,8 @@ export function describeError(e: unknown): { title: string; detail?: string } {
 
 export function accountLabel(id: string, names: Record<string, string>): string {
   const [owner, ref, kind] = id.split(":");
+  // released PRO commission, before it's moved to the main balance
+  if (owner === "user" && kind === "partner") return t("PRO commission");
   if (owner === "user") return kind === "available" ? t("Available balance") : t("Balance ({kind})", { kind: kind?.replace(/_/g, " ") ?? "" });
   if (owner === "agent") return t("{name} ({kind})", { name: names[ref] ?? t("Agent"), kind: kind ?? t("account") });
   return id;

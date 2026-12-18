@@ -10,7 +10,7 @@ import { t } from "@/lib/i18n";
 import { Icon } from "@/components/ui/icon";
 import { Amount } from "@/components/ui/primitives";
 
-const ICON = { deposit: ArrowDown02Icon, withdrawal: ArrowUp02Icon, trade_fee: Invoice01Icon, referral_bounty: GiftIcon } as const;
+const ICON = { deposit: ArrowDown02Icon, withdrawal: ArrowUp02Icon, trade_fee: Invoice01Icon, referral_bounty: GiftIcon, partner_transfer: UserAdd01Icon } as const;
 
 /** Lines are per-account movements; an internal transfer nets to zero but is still real activity. */
 export function ActivityItem({ j, names }: { j: ActivityJournal; names: Record<string, string> }) {

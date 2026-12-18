@@ -1,7 +1,8 @@
 // Run: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bountyActive, earningNote, programActive, qualificationLabel, rewardState, tierProgress } from "./partner.ts";
+import { setLang } from "./i18n/index.ts";
+import { bountyActive, earningNote, proCommissionStatus, proCommissionTerms, proCommissionView, programActive, qualificationLabel, rewardState, tierProgress } from "./partner.ts";
 
 const tier = (qualifiedCount: number, minimum: number | null, next: { minimum: number; remaining: number } | null) => ({
   id: "partner",
@@ -59,4 +60,34 @@ test("an earning shows its own rate, and nothing is guessed for old rows", () =>
   assert.equal(earningNote({ ...base, type: "bounty", policyVersion: 2, grossFee: null, commissionBps: null, qualifiedCount: null }), "One-time reward");
   // small fees keep their digits
   assert.equal(earningNote({ ...base, type: "commission", policyVersion: 2, grossFee: "0.01600000", commissionBps: 2000 }), "20% of a 0.016 USDT fee");
+});
+
+const pro = (o: object = {}) => ({
+  enabled: false, asset: "USDT", initialRateBps: 2000, renewalRateBps: 2000, pendingDays: 7, basis: "fresh_deposits", referralUrl: null,
+  pending: "0.00000000", inReview: "0.00000000", available: "0.00000000", totalCredited: "0.00000000", nextReleaseAt: null,
+  purchases: 0, renewals: 0, links: { channel: null, rules: null }, ...o,
+});
+
+test("PRO commission: everything while it's on, only the money once it's off, nothing without either", () => {
+  assert.equal(proCommissionView(undefined), null);
+  assert.equal(proCommissionView(pro()), null);
+  assert.equal(proCommissionView(pro({ enabled: true })), "full");
+  for (const k of ["pending", "inReview", "available", "totalCredited"]) assert.equal(proCommissionView(pro({ [k]: "0.00000001" })), "balance", k);
+});
+
+test("PRO commission terms use the server's rates and days, and always say fresh deposits", () => {
+  const same = proCommissionTerms(pro({ initialRateBps: 3000, renewalRateBps: 3000, pendingDays: 10 }));
+  assert.match(same, /30% of the part paid with fresh deposits.*after 10 days/);
+  assert.match(same, /isn't guaranteed.*earn a commission/);
+  const split = proCommissionTerms(pro({ initialRateBps: 2500, renewalRateBps: 1000, pendingDays: 1 }));
+  assert.match(split, /25% of a friend's first.*10% of each renewal.*fresh deposits.*after 1 day\./);
+  setLang("fa");
+  assert.match(proCommissionTerms(pro()), /20%.*واریز تازه/);
+  setLang("en");
+});
+
+test("a PRO commission's state in words; one the app doesn't know is shown as sent", () => {
+  assert.match(proCommissionStatus({ status: "pending", releaseAt: "2026-12-23T10:00:00.000Z" }).label, /^On hold, released .*23/);
+  assert.equal(proCommissionStatus({ status: "pending", releaseAt: null }).label, "On hold");
+  assert.deepEqual(["review", "credited", "cancelled", "new_state"].map((status) => proCommissionStatus({ status, releaseAt: null }).label), ["Under review", "Released", "Cancelled", "new state"]);
 });

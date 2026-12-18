@@ -32,6 +32,10 @@ export interface TgWebApp {
   shareToStory?(mediaUrl: string, params?: { text?: string; widget_link?: { url: string; name?: string } }): void;
   /** Bot API 8.0: Telegram's own "save file" prompt; `accepted` is false when the user declines. */
   downloadFile?(params: { url: string; file_name: string }, callback?: (accepted: boolean) => void): void;
+  /** Bot API 8.0: false while the mini app is minimized; absent on an older SDK. "activated" / "deactivated" report the change. */
+  isActive?: boolean;
+  onEvent?(event: "activated" | "deactivated", cb: () => void): void;
+  offEvent?(event: "activated" | "deactivated", cb: () => void): void;
   BackButton: { show(): void; hide(): void; onClick(cb: () => void): void; offClick(cb: () => void): void };
   HapticFeedback?: {
     impactOccurred(s: "light" | "medium" | "heavy" | "rigid" | "soft"): void;

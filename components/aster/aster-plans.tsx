@@ -26,6 +26,7 @@ import { describeError } from "@/lib/labels";
 import { ceilTo, cmp, fmt, sub } from "@/lib/money";
 import { qk, useInvalidateLedger, useTrader } from "@/lib/queries";
 import { haptic } from "@/lib/telegram";
+import { trackPage } from "@/lib/track";
 import { usePendingAction } from "@/lib/use-pending-action";
 import { useOpenDeposit } from "@/components/deposit/deposit-sheet";
 import { Button } from "@/components/ui/button";
@@ -215,6 +216,7 @@ export function AsterPlans({ s }: { s: AsterStatus }) {
               checked={v.plan.id === chosen?.plan.id}
               onSelect={() => {
                 haptic.select();
+                trackPage("pro_plan_selected");
                 setSelected(v.plan.id);
                 setProblem(null);
               }}
